@@ -1,0 +1,152 @@
+# 閱讀存摺
+
+支援 ISBN 掃碼槍、手動輸入與手機相機的閱讀紀錄網頁 APP。
+
+## 雲端正式網站（Cloudflare）
+
+固定網址：**https://reading-passbook.your-account.workers.dev**。網站使用 Cloudflare Workers，資料使用獨立的 D1 資料庫；不需要執行 `python server.py`，電腦關機也能使用。開啟網址後輸入 `data/access-code.txt` 中的既有存取碼，請勿公開這個檔案。
+
+請用手機 Safari 或 Chrome 直接開啟上述 HTTPS 網址，允許相機權限。若之前拒絕過，需到瀏覽器的網站權限設定重新允許相機；換成 HTTPS 不會自動解除先前拒絕的權限。
+
+網站更新只替換程式，保留原有 D1 資料庫綁定即可保留紀錄、筆記、圖書館標記與快取封面。免費服務仍有用量限制，見 [Workers 免費額度](https://developers.cloudflare.com/workers/platform/limits/) 與 [D1 免費額度](https://developers.cloudflare.com/d1/platform/limits/)。
+
+### 更新部署
+
+```powershell
+npm install
+npm run cloud:login
+npm run cloud:migrate:remote -- --force
+npm run cloud:deploy
+```
+
+目前已完成登入、部署及資料庫初始化。日後只改網頁時執行最後一行即可。請保留 `wrangler.jsonc` 的 D1 database_id；不要為一般網站更新重建或刪除資料庫。新增結構變更時，先加入新的 SQL migration 再套用，不要修改已套用的歷史 migration。
+
+雲端存取碼保存在 Worker secret `ACCESS_CODE`，不會放進公開的網頁檔案。如需更換，使用 `npx wrangler secret put ACCESS_CODE` 在終端機輸入至少 24 字元的新碼；換碼後所有裝置需要重新連接。本機開發可在未追蹤的 `.dev.vars` 設定測試用 `ACCESS_CODE`，執行 `npm run cloud:migrate:local` 與 `npm run cloud:dev`；本機與正式 D1 分開。
+
+### 資料搬移與備份
+
+本次部署檢查到電腦 SQLite 有 **0 筆閱讀紀錄、1 張封面快取**，該快取已搬到 D1。手機舊網址的瀏覽器紀錄不會因換網址而自動出現在雲端。
+
+- 電腦資料搬移：`python scripts/migrate_to_cloud.py https://reading-passbook.your-account.workers.dev`。工具以唯讀方式讀取原本 SQLite，搬移紀錄、自選封面、快取封面與刪除標記，保留來源檔案。重複執行不會重複新增，也不會覆寫已存在的雲端紀錄。
+- 手機資料搬移：在仍可開啟的舊網址更新版頁面，使用「下載這部手機的舊紀錄」（舊版 localStorage）或「下載資料備份」，再到新網址連接後按「匯入 JSON 備份」。瀏覽器隔離不同網址的資料；若舊臨時網址已無法開啟，新網址無法直接讀取它的 localStorage，請先保留手機網站資料與既有備份。
+- 雲端完整備份：按「下載資料備份」取得 JSON，包含紀錄、封面及刪除標記；「匯入 JSON 備份」採合併方式，不覆寫已存在紀錄，也不復活已刪除紀錄。CSV 為額外的表格匯出，並非正式儲存來源。
+- 本機 SQLite 也可先轉成 JSON：`python scripts/migrate_to_cloud.py --export data/library-backup.json`。輸出檔若已存在會拒絕覆寫。
+- D1 另提供 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)；仍建議定期下載完整 JSON，另存到自己的備份位置。
+
+雲端台灣書目優先使用三民網路書店，逐筆核對 ISBN；讀取明確標示的定價，不把折扣價當定價。未取得書目時再查國圖、Google Books 與 Open Library。本機 Python 版仍以國圖為優先來源。
+
+## 電腦啟動
+
+安裝 Python 3.11 以上版本後，在此資料夾開啟 PowerShell，執行
+
+```powershell
+python server.py
+```
+
+開啟 http://localhost:8000 。掃碼槍使用鍵盤模式時，將游標放進 ISBN 欄位即可掃描。若掃碼槍設定結尾輸入 Enter，會自動查詢。
+
+第一次連接資料庫時，請將終端機顯示的 `Library access code` 輸入網頁的「存取碼」。這組碼保存在 `data/access-code.txt`，重啟不會改變。同一瀏覽器會以 HttpOnly Cookie 保持連接；換裝置或換網址後，重新輸入同一組碼即可存取同一份紀錄。
+
+## 手機相機
+
+### 固定網址：ngrok（不需自有網域）
+
+ngrok 免費帳號會配發一個固定的 HTTPS 開發網址，同一帳號重啟後仍使用相同網址，不能自訂名稱，並有免費用量限制。請參閱 [ngrok 官方說明](https://ngrok.com/docs/pricing-limits/free-plan-limits)。
+
+初次設定：
+
+1. [註冊 ngrok 帳號](https://dashboard.ngrok.com/signup)。
+2. 依 [Windows 官方安裝說明](https://ngrok.com/download/windows) 從 Microsoft Store 安裝 ngrok：`winget install ngrok -s msstore`，安裝後重新開啟 PowerShell。
+3. 在 [Your Authtoken](https://dashboard.ngrok.com/get-started/your-authtoken) 頁面取得權杖，在自己的電腦輸入以下命令（將引號內的文字換成你的權杖；不需要把權杖貼到聊天）：
+
+   ```powershell
+   ngrok config add-authtoken "你的權杖"
+   ```
+
+   帳號設定由 ngrok 儲存在使用者的設定檔，不放進專案程式碼。
+
+之後每次啟動，只要先停止原本的伺服器（Ctrl+C），再執行：
+
+```powershell
+python server.py --ngrok
+```
+
+將日誌中 `url=https://...` 的完整網址用手機 Safari 或 Chrome 開啟，即可允許相機並掃描。免費方案可能先顯示 ngrok 提示頁，請點選 Visit Site 繼續。電腦、伺服器與通道需要持續運行。網址是公開的；固定網址不代表網站會在電腦關機時繼續運作。
+
+新版紀錄存在電腦資料庫，網址改變後仍能存取同一份資料。舊版曾使用瀏覽器 localStorage：第一次升級時，請先使用原本的手機、瀏覽器與網址開啟新版頁面，輸入存取碼後會自動搬移舊紀錄；搬移成功前後都保留原始瀏覽器資料。尚未搬移的舊紀錄只能從原本的瀏覽器與網址讀取，請先完成搬移再更換網址。
+
+可用 `python server.py --ngrok --port 8080` 指定連接埠。若顯示驗證錯誤，請依 ngrok 錯誤訊息檢查帳號驗證與 authtoken。`--ngrok` 與 `--mobile` 請擇一使用。
+
+若網址仍變動，請先確認使用 `--ngrok`，並到 [ngrok Domains](https://dashboard.ngrok.com/domains) 複製同一帳號配發的開發網域，再明確指定（不要自行編造網域名稱）：
+
+```powershell
+python server.py --ngrok --ngrok-domain "你的帳號配發的網域.ngrok-free.app"
+```
+
+程式會將網域記在 `data/ngrok-domain.txt`（或 `READING_DATA_DIR` 指定的目錄），之後只需 `python server.py --ngrok` 就會再次指定同一網址。也可用 `NGROK_DOMAIN` 環境變數設定。實際存取權以 ngrok 帳號為準；若啟動失敗會顯示錯誤，不會自動換另一個網址。`--mobile` 是 Cloudflare 臨時網址模式，不能固定原本的隨機網址。
+
+### 臨時網址：Cloudflare Quick Tunnel
+
+手機上的 `localhost` 指的是手機本身，並不是電腦。伺服器已監聽 `0.0.0.0`，啟動時會顯示電腦的區域網路網址。同一 Wi-Fi 下可用該網址開啟網頁；若連不上，請檢查 Windows 防火牆是否允許 Python 在私人網路連線，以及 Wi-Fi 是否開啟用戶端隔離。
+
+但手機相機需要 HTTPS，單純改成 `http://電腦IP:8000` 仍無法啟用相機。可使用 Cloudflare Quick Tunnel 產生手機可開啟的 HTTPS 網址：
+
+1. 若尚未安裝 cloudflared，在 PowerShell 執行（安裝後重新開啟終端機）：
+
+   ```powershell
+   winget install --id Cloudflare.cloudflared --exact
+   ```
+
+2. 停止原本的伺服器（Ctrl+C），改用：
+
+   ```powershell
+   python server.py --mobile
+   ```
+
+3. 等待終端機顯示 `https://隨機名稱.trycloudflare.com`，將完整網址傳到手機，以 Safari 或 Chrome 開啟。
+4. 點「開啟相機掃描」並允許相機權限。電腦需持續開機且終端機保持執行；按 Ctrl+C 會關閉伺服器與通道。
+
+此模式需要電腦與手機連上網際網路，不必使用同一 Wi-Fi，也不必設定路由器轉發。它會建立公開的臨時網址；閱讀紀錄、資料備份與寫入操作另外需要存取碼。每次重啟通常會換網址，適合臨時測試。新版資料保存在電腦，換網址後重新輸入存取碼即可繼續使用；日常長期使用建議採用固定網址。
+
+可使用 `python server.py --mobile --port 8080` 或 PORT 環境變數指定連接埠。若通道建立失敗，請查看終端機的 cloudflared 訊息；若使用者目錄內有 `.cloudflared/config.yaml` 或 `config.yml`，Quick Tunnel 可能無法使用，請依 [Cloudflare 官方說明](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) 檢查設定。瀏覽器相機的安全連線要求見 [MDN](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)。
+
+相機使用隨專案提供的 ZXing 0.1.5（`vendor.js`）辨識 ISBN 條碼，手機不必另外連線到 jsDelivr。授權資訊見 `ZXING-BROWSER-LICENSE.txt` 與 `ZXING-LIBRARY-LICENSE.txt`。先要求相機權限，再載入掃描工具；權限被拒絕、相機占用、掃描工具載入失敗會顯示不同訊息。請用 Safari 或 Chrome 直接開啟 HTTPS 網址，避免使用 App 內建瀏覽器。
+
+相機僅辨識 EAN-13 格式、以 978 或 979 開頭且檢查碼正確的 ISBN。請對準書背原本的 ISBN 條碼並避開圖書館借閱貼紙。在 2 秒內取得兩次相同的有效號碼（至少間隔 80 毫秒）就會自動停止相機並查詢，不必再按確認。短暫失焦或沒讀到條碼不會清空最近的成功結果；不同的有效號碼則重新累計。辨識嘗試間隔縮短為 80 毫秒，成功讀取後間隔為 120 毫秒。
+
+開始辨識後，15 秒仍無法完成會自動停止相機。如果剛讀到一次有效號碼，會提供核對、修正與重掃選項；沒有清晰結果則提示重新掃描或手動輸入。查詢結果仍請核對書名與實體書是否相符。手動輸入與鍵盤式掃碼槍仍可直接提交查詢，並支援 ISBN-10。
+
+## 書籍資料
+
+台灣 ISBN（978957、978986、978626，含對應 ISBN-10）優先查詢國家圖書館公開書目，未取得資料時依序嘗試 Google Books 與 Open Library。國圖資料會依 ISBN 比對冊次，包含書名、作者、出版機構、出版年月與定價，並在畫面標示來源及查詢連結；國圖網站改版或連線失敗時會改查其他來源。其他 ISBN 使用 Google Books 與 Open Library。
+
+查詢會區分「來源未收錄」與「來源額度已用完／連線失敗」，Google Books 回傳 429 時會明確顯示額度問題。若有自己的 Google Books API 金鑰，可用 `GOOGLE_BOOKS_API_KEY` 環境變數設定；金鑰只由伺服器使用，請勿放進前端程式或提交到版本控制。仍無資料時可手動填寫。價格採來源提供的定價與幣別，缺少時可填入封底定價。不同版本請核對 ISBN。
+
+國圖書目使用 Python 內建 HTTP 工具連線，保留憑證信任鏈與主機名稱驗證；為相容該站舊式憑證鏈，僅此來源放寬 Python 3.13 起新增的嚴格 X.509 結構檢查。國圖書目為預告資訊，請以實際出版品為準。
+
+### 書籍封面
+
+國圖有書目但沒有封面時，會透過 ISBN 補查三民網路書店與 Open Library 的封面。舊紀錄即使原本沒有封面，列表與詳細畫面也會自動補查。實際取得的補查圖片會快取進資料庫，後續直接從電腦提供，不必由手機直接連線外站。並非每本書都有公開封面。
+
+查不到封面或想更換時，請在新增／編輯畫面使用「封面照片（可拍照或選圖）」，也可按「重新找封面」。照片會在手機上縮成最長邊 800 像素的 JPEG，按「儲存」後與紀錄一起存進資料庫，不會上傳到外部圖片服務。
+
+修改程式後請重啟伺服器並重新整理手機頁面。開發檢查：`python -m unittest -v` 與 `node --test test_app.cjs`。相機權限與掃描流程的自動測試採模擬裝置，仍需以實際手機驗證相機硬體。
+
+## 紀錄
+
+新增或編輯書籍時，可勾選「圖書館」標記這筆紀錄。勾選狀態會隨紀錄儲存，可在詳細資料查看與重新編輯；舊紀錄預設未勾選。CSV 匯出也會包含 `library` 欄位，以「是／否」表示。
+
+閱讀紀錄採精簡條列式：左側封面縮圖，右側書名與價格；沒有封面或圖片載入失敗時顯示預設圖示。點選任一筆才會開啟詳細資料，查看作者、出版社、ISBN、出版日期、閱讀狀態與筆記，並可從詳細畫面編輯或刪除。支援匯出 CSV，但正常儲存不依賴 CSV。
+
+### 儲存、備份與升級
+
+- 正式資料庫：`data/reading-passbook.sqlite3`。所有連接到這台伺服器並使用相同存取碼的裝置，共用同一份紀錄。
+- 自動備份：`data/backups/YYYY-MM-DD.sqlite3`（台灣日期）。每次紀錄或封面快取異動後，更新當日完整備份；過去日期的備份保留。
+- 手動備份：點「下載資料備份」可取得完整 SQLite 檔，包含紀錄、圖書館標記、筆記、自選封面及已快取的補查封面。CSV 只是額外的表格匯出方式。
+- 網頁更新：更新程式時保留整個 `data` 資料夾。重啟伺服器、換網址或清除手機網站資料，都不會刪除電腦資料庫；清除手機 Cookie 後需要重新輸入存取碼。
+- 還原：先停止伺服器，將備份複製為 `data/reading-passbook.sqlite3`，保留 `data/access-code.txt`，再啟動。請先保留原有資料庫副本。
+- 如需把資料與程式分開，可設定 `READING_DATA_DIR` 環境變數指定固定資料目錄。移動既有資料時，停止伺服器後搬移整個資料目錄，再使用新設定啟動。
+
+舊紀錄搬移採交易處理，不會覆寫已存在的新資料，重複搬移也不會重複新增。已刪除的紀錄不會因其他手機再次搬移舊資料而復活。兩部裝置同時編輯同一筆時，過期的表單會提示重新載入，不會直接蓋過較新的內容。儲存失敗時保留表單內容。
+
+以上「儲存、備份與升級」小節描述 `python server.py` 的本機模式；電腦關機時本機模式無法連線。正式雲端模式請使用本文開頭的固定網址與 D1 說明，兩者為各自獨立的資料庫。Dockerfile 保留供自行架設 Python 版使用。

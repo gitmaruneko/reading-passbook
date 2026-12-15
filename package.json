@@ -1,0 +1,22 @@
+{
+  "name": "reading-passbook",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-assets.mjs",
+    "cloud:login": "wrangler login",
+    "cloud:whoami": "wrangler whoami",
+    "cloud:dev": "npm run build && wrangler dev",
+    "cloud:migrate:local": "wrangler d1 migrations apply DB --local",
+    "cloud:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "cloud:deploy": "npm run build && wrangler deploy",
+    "test": "node --test test_app.cjs cloudflare/*.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261208.1": true
+  }
+}

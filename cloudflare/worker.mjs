@@ -1,0 +1,198 @@
+import {lookupBook, canonicalIsbn} from './books.mjs';
+
+const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers:{'Cache-Control':'no-store', ...headers}});
+const error = (message, status = 400) => Object.assign(new Error(message), {status});
+const isbnPattern = /^(?:97[89]\d{10}|\d{9}[\dX])$/;
+const maxBody = 16 * 1024 * 1024;
+async function digest(value) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function equal(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0; for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+export function imageType(bytes) {
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
+  if ([137,80,78,71,13,10,26,10].every((n,i) => bytes[i] === n)) return 'image/png';
+  if (String.fromCharCode(...bytes.slice(0,4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8,12)) === 'WEBP') return 'image/webp';
+  return null;
+}
+function fromBase64(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
+function base64(bytes) {
+  let text = ''; for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.slice(i,i + 16384));
+  return btoa(text);
+}
+export function validateRecord(value, id) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw error('紀錄格式不正確');
+  const book = {};
+  for (const key of ['isbn','title','authors','publisher','date','price','currency','reading','notes','cover','source','source_url']) {
+    const item = value[key] ?? '';
+    if (!['string','number'].includes(typeof item)) throw error('欄位格式不正確：' + key);
+    book[key] = String(item).trim();
+    if (book[key].length > (key === 'cover' ? 1400000 : 20000)) throw error('欄位內容過長：' + key);
+  }
+  if (!isbnPattern.test(book.isbn) || !book.title) throw error('請填寫有效 ISBN 與書名');
+  book.id = id || value.id || crypto.randomUUID();
+  if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(book.id)) throw error('紀錄 ID 不正確');
+  book.library = value.library === true; book.currency ||= 'TWD'; book.reading ||= '待閱讀';
+  if (book.cover.startsWith('data:')) {
+    const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(book.cover);
+    let bytes;
+    try { bytes = match && fromBase64(match[2]); } catch {}
+    if (!bytes || bytes.length > 1024 * 1024 || imageType(bytes) !== match[1]) throw error('封面圖片無效或太大');
+  } else if (book.cover && !/^https?:\/\//.test(book.cover) && !/^\/api\/cover\?isbn=(?:97[89]\d{10}|\d{9}[\dX])$/.test(book.cover)) throw error('封面網址不正確');
+  return book;
+}
+async function readJson(request) {
+  if (!(request.headers.get('Content-Type') || '').startsWith('application/json')) throw error('請使用 JSON 格式');
+  const reader = request.body?.getReader();
+  if (!reader) throw error('請求內容不完整');
+  const chunks = []; let size = 0;
+  while (true) {
+    const {done,value} = await reader.read(); if (done) break;
+    size += value.length; if (size > maxBody) { await reader.cancel(); throw error('請求內容過大',413); }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size); let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.length; }
+  try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { throw error('JSON 格式不正確'); }
+}
+async function records(db) {
+  const {results} = await db.prepare('SELECT payload, revision FROM records ORDER BY created_at DESC, rowid DESC').all();
+  return results.map(row => ({...JSON.parse(row.payload), revision:row.revision}));
+}
+async function state(db) {
+  const meta = await db.prepare("SELECT value FROM metadata WHERE key='database_id'").first();
+  if (!meta) throw error('雲端資料庫尚未完成初始化',503);
+  return {records:await records(db), database_id:meta.value, storage:'cloudflare-d1'};
+}
+async function importRecords(db, values) {
+  if (!Array.isArray(values) || values.length > 20) throw error('每次最多搬移 20 筆紀錄');
+  const books = values.map(value => validateRecord(value));
+  // Same IDs and content make retries safe, including after an interrupted upload.
+  const hash = await digest(JSON.stringify(books));
+  const now = new Date().toISOString();
+  const statements = books.slice().reverse().map(book => db.prepare(`
+    INSERT OR IGNORE INTO records (id,payload,revision,created_at)
+    SELECT ?,?,1,? WHERE NOT EXISTS (SELECT 1 FROM migrations WHERE digest=?)
+    AND NOT EXISTS (SELECT 1 FROM deleted_records WHERE id=?)
+  `).bind(book.id,JSON.stringify(book),now,hash,book.id));
+  statements.push(db.prepare('INSERT OR IGNORE INTO migrations VALUES (?)').bind(hash));
+  const result = await db.batch(statements);
+  return result.slice(0,-1).reduce((sum,r) => sum + r.meta.changes,0);
+}
+async function cover(db, isbn) {
+  isbn = canonicalIsbn(isbn);
+  const cached = await db.prepare('SELECT mime,body FROM covers WHERE isbn=?').bind(isbn).first();
+  if (cached) return new Response(new Uint8Array(cached.body), {headers:{'Content-Type':cached.mime,'Cache-Control':'public, max-age=86400','X-Content-Type-Options':'nosniff'}});
+  const urls = [];
+  if (isbn.startsWith('978')) { const stem = isbn.slice(3,12); urls.push(`https://cdnec.sanmin.com.tw/product_images/${stem.slice(0,3)}/${stem}.jpg`); }
+  urls.push(`https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false`);
+  for (const url of urls) {
+    try {
+      const response = await fetch(url,{headers:{'User-Agent':'ReadingPassbook/1.0'},signal:AbortSignal.timeout(6000)});
+      if (!response.ok) { await response.body?.cancel(); continue; }
+      if (Number(response.headers.get('Content-Length')) > 1024 * 1024) { await response.body?.cancel(); continue; }
+      const bytes = new Uint8Array(await response.arrayBuffer()); const mime = imageType(bytes);
+      if (!mime || bytes.length <= 300 || bytes.length > 1024 * 1024) continue;
+      await db.prepare('INSERT OR REPLACE INTO covers VALUES (?,?,?)').bind(isbn,mime,bytes.buffer).run();
+      return new Response(bytes,{headers:{'Content-Type':mime,'Cache-Control':'public, max-age=86400','X-Content-Type-Options':'nosniff'}});
+    } catch {}
+  }
+  return new Response('Cover unavailable',{status:404,headers:{'Cache-Control':'no-store'}});
+}
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url); const path = url.pathname;
+    if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
+    try {
+      if (!env.DB) throw error('D1 資料庫尚未連接',503);
+      if (request.method === 'GET' && path === '/api/book') {
+        const isbn = url.searchParams.get('isbn') || '';
+        if (!isbnPattern.test(isbn)) throw error('Invalid ISBN');
+        return json(await lookupBook(isbn,env));
+      }
+      if (request.method === 'GET' && path === '/api/cover') {
+        const isbn = url.searchParams.get('isbn') || '';
+        if (!isbnPattern.test(isbn)) throw error('Invalid ISBN');
+        return cover(env.DB,isbn);
+      }
+      if (typeof env.ACCESS_CODE !== 'string' || env.ACCESS_CODE.length < 24) throw error('尚未設定雲端存取碼',503);
+      const session = await digest('reading-session:v1:' + env.ACCESS_CODE);
+      if (request.method === 'POST' && path === '/api/login') {
+        const value = await readJson(request);
+        if (!equal(value?.code,env.ACCESS_CODE)) return json({error:'存取碼不正確'},401);
+        return json({ok:true},200,{'Set-Cookie':`reading_session=${session}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=31536000${url.protocol === 'https:' ? '; Secure' : ''}`});
+      }
+      const cookie = (request.headers.get('Cookie') || '').split(';').map(item => item.trim()).find(item => item.startsWith('reading_session='))?.slice(16) || '';
+      if (!equal(cookie,session)) return json({error:'請輸入閱讀存摺的存取碼'},401);
+      if (request.method === 'GET' && path === '/api/records') return json(await state(env.DB));
+      if (request.method === 'GET' && path === '/api/backup') {
+        const data = await state(env.DB);
+        const {results:covers} = await env.DB.prepare('SELECT isbn,mime,body FROM covers').all();
+        const {results:deleted} = await env.DB.prepare('SELECT id FROM deleted_records').all();
+        return json({format:'reading-passbook-v2',...data,covers:covers.map(c => ({isbn:c.isbn,mime:c.mime,base64:base64(new Uint8Array(c.body))})),deleted_records:deleted},200,{
+          'Content-Disposition':'attachment; filename="reading-passbook.json"',
+        });
+      }
+      if (request.method === 'POST' && path === '/api/records/import') {
+        const value = await readJson(request);
+        const imported = await importRecords(env.DB,value?.records);
+        return json({...await state(env.DB), imported});
+      }
+      if (request.method === 'POST' && path === '/api/covers/import') {
+        const value = await readJson(request);
+        if (!Array.isArray(value?.covers) || value.covers.length > 20) throw error('每次最多搬移 20 張封面');
+        const statements = value.covers.map(item => {
+          if (!isbnPattern.test(item.isbn) || typeof item.base64 !== 'string' || item.base64.length > 1400000) throw error('封面資料不正確');
+          const bytes = fromBase64(item.base64);
+          if (!imageType(bytes) || imageType(bytes) !== item.mime || bytes.length > 1024 * 1024) throw error('封面圖片不正確');
+          return env.DB.prepare('INSERT OR IGNORE INTO covers VALUES (?,?,?)').bind(item.isbn,item.mime,bytes.buffer);
+        });
+        if (statements.length) await env.DB.batch(statements);
+        return json({ok:true});
+      }
+      if (request.method === 'POST' && path === '/api/tombstones/import') {
+        const value = await readJson(request);
+        if (!Array.isArray(value?.deleted_records) || value.deleted_records.length > 20) throw error('每次最多搬移 20 筆刪除標記');
+        const statements = value.deleted_records.map(item => {
+          if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(item?.id || '')) throw error('刪除標記不正確');
+          return env.DB.prepare('INSERT OR IGNORE INTO deleted_records SELECT ? WHERE NOT EXISTS (SELECT 1 FROM records WHERE id=?)').bind(item.id,item.id);
+        });
+        if (statements.length) await env.DB.batch(statements);
+        return json({ok:true});
+      }
+      const match = /^\/api\/records\/([A-Za-z0-9_.:-]{1,100})$/.exec(path);
+      if ((path === '/api/records' && request.method === 'POST') || (match && request.method === 'PUT')) {
+        const value = await readJson(request); const book = validateRecord(value,match?.[1]);
+        let revision = 1;
+        if (match) {
+          if (!Number.isInteger(value.revision)) throw error('紀錄版本不正確');
+          revision = value.revision + 1;
+          const result = await env.DB.prepare('UPDATE records SET payload=?,revision=revision+1 WHERE id=? AND revision=?').bind(JSON.stringify(book),book.id,value.revision).run();
+          if (!result.meta.changes) throw error('這筆紀錄已在其他裝置更新或刪除，請重新載入後再編輯。',409);
+        } else {
+          const result = await env.DB.prepare('INSERT OR IGNORE INTO records VALUES (?,?,1,?)').bind(book.id,JSON.stringify(book),new Date().toISOString()).run();
+          if (!result.meta.changes) throw error('紀錄 ID 已存在，請重新載入確認。',409);
+        }
+        return json({record:{...book,revision}},match ? 200 : 201);
+      }
+      if (match && request.method === 'DELETE') {
+        const value = await readJson(request);
+        if (!Number.isInteger(value?.revision)) throw error('紀錄版本不正確');
+        const result = await env.DB.batch([
+          env.DB.prepare('INSERT OR IGNORE INTO deleted_records SELECT id FROM records WHERE id=? AND revision=?').bind(match[1],value.revision),
+          env.DB.prepare('DELETE FROM records WHERE id=? AND revision=?').bind(match[1],value.revision),
+        ]);
+        if (!result[1].meta.changes) throw error('紀錄已在其他裝置更新或刪除，請重新載入。',409);
+        return json({ok:true});
+      }
+      return json({error:'找不到此功能'},404);
+    } catch (failure) {
+      if (!failure.status) console.error('Worker request failed',failure.name);
+      return json({error:failure.status ? failure.message : '雲端服務暫時無法完成操作，資料尚未變更，請稍後重試。'}, failure.status || 500);
+    }
+  },
+};

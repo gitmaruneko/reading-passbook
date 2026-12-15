@@ -1,0 +1,166 @@
+import io
+import base64
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+from http.server import ThreadingHTTPServer
+
+import server
+from library_store import LibraryStore, ConflictError
+
+
+BOOK = {'id': 'legacy-1', 'isbn': '9789865730918', 'title': '戰爭來的那天',
+        'authors': '妮可拉．戴維斯', 'price': '340', 'library': True, 'notes': '閱讀筆記'}
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.store = LibraryStore(self.temporary.name)
+
+    def test_records_access_code_and_database_identity_survive_restart(self):
+        self.store.save(BOOK)
+        reopened = LibraryStore(self.temporary.name)
+        self.assertEqual(reopened.access_code, self.store.access_code)
+        self.assertEqual(reopened.database_id, self.store.database_id)
+        self.assertEqual(reopened.list_records()[0]['title'], BOOK['title'])
+        self.assertTrue(reopened.list_records()[0]['library'])
+
+    def test_stale_updates_and_deletes_do_not_overwrite_changes(self):
+        old = self.store.save(BOOK)
+        updated = self.store.save(dict(old, notes='另一部手機的更新'), old['id'])
+        with self.assertRaises(ConflictError):
+            self.store.save(dict(old, notes='過期表單'), old['id'])
+        with self.assertRaises(ConflictError):
+            self.store.delete(old['id'], old['revision'])
+        self.assertEqual(self.store.list_records()[0]['notes'], updated['notes'])
+
+    def test_import_is_idempotent_and_does_not_overwrite_or_restore_deleted_records(self):
+        self.assertEqual(self.store.import_legacy([BOOK]), 1)
+        old = self.store.list_records()[0]
+        saved = self.store.save(dict(old, notes='新筆記'), old['id'])
+        self.assertEqual(self.store.import_legacy([BOOK]), 0)
+        self.assertEqual(self.store.list_records()[0]['notes'], '新筆記')
+        self.store.delete(saved['id'], saved['revision'])
+        self.assertEqual(self.store.import_legacy([BOOK]), 0)
+        self.assertEqual(self.store.import_legacy([dict(BOOK, notes='來自另一個網址')]), 0)
+        self.assertEqual(self.store.list_records(), [])
+
+    def test_invalid_import_does_not_partially_write_records(self):
+        with self.assertRaises(ValueError):
+            self.store.import_legacy([BOOK, dict(BOOK, id='other', title='')])
+        self.assertEqual(self.store.list_records(), [])
+
+    def test_backup_contains_records_and_cached_images(self):
+        self.store.save(BOOK)
+        self.store.cache_cover(BOOK['isbn'], 'image/jpeg', b'\xff\xd8\xff' + b'x' * 400)
+        snapshot = self.store.snapshot()
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.deserialize(snapshot)
+        self.assertEqual(db.execute('SELECT count(*) FROM records').fetchone()[0], 1)
+        self.assertEqual(db.execute('SELECT count(*) FROM covers').fetchone()[0], 1)
+        self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+        self.assertEqual(len(list((Path(self.temporary.name) / 'backups').glob('*.sqlite3'))), 1)
+
+    def test_manual_cover_is_saved_inside_the_database(self):
+        cover = 'data:image/jpeg;base64,' + base64.b64encode(b'\xff\xd8\xff' + b'x' * 400).decode()
+        self.store.save(dict(BOOK, cover=cover))
+        reopened = LibraryStore(self.temporary.name)
+        self.assertEqual(reopened.list_records()[0]['cover'], cover)
+
+    def test_svg_and_mislabeled_image_uploads_are_rejected(self):
+        for cover in ('data:image/svg+xml;base64,PHN2Zz4=', 'data:image/jpeg;base64,PGh0bWw+'):
+            with self.assertRaises(ValueError):
+                self.store.save(dict(BOOK, cover=cover))
+        self.assertEqual(self.store.list_records(), [])
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.store = LibraryStore(self.temporary.name)
+        mocked_store = patch.object(server, 'get_store', return_value=self.store)
+        mocked_store.start()
+        self.addCleanup(mocked_store.stop)
+        self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close_server)
+        self.base = f'http://127.0.0.1:{self.httpd.server_port}'
+        self.cookie = ''
+
+    def close_server(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join()
+
+    def request(self, path, method='GET', value=None, raw=False):
+        headers = {'Cookie': self.cookie}
+        data = None
+        if value is not None:
+            headers['Content-Type'] = 'application/json'
+            data = json.dumps(value).encode('utf-8')
+        request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        with urllib.request.urlopen(request) as response:
+            cookie = response.headers.get('Set-Cookie')
+            if cookie:
+                self.cookie = cookie.split(';')[0]
+                self.assertIn('HttpOnly', cookie)
+                self.assertIn('SameSite=Strict', cookie)
+            return response.read() if raw else json.load(response)
+
+    def login(self):
+        self.request('/api/login', 'POST', {'code': self.store.access_code})
+
+    def test_personal_records_and_backups_require_access_code(self):
+        for path in ('/api/records', '/api/backup'):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.request(path)
+            self.assertEqual(error.exception.code, 401)
+            error.exception.close()
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self.request('/api/login', 'POST', {'code': '錯誤存取碼'})
+        self.assertEqual(error.exception.code, 401)
+        error.exception.close()
+
+    def test_crud_migration_and_backup_end_to_end(self):
+        self.login()
+        self.assertEqual(self.request('/api/records')['records'], [])
+        self.assertEqual(self.request('/api/records/import', 'POST', {'records': [BOOK]})['imported'], 1)
+        book = self.request('/api/records')['records'][0]
+        updated = self.request('/api/records/' + book['id'], 'PUT', dict(book, notes='已修改'))['record']
+        self.assertEqual(updated['revision'], 2)
+        self.assertEqual(updated['notes'], '已修改')
+        new = self.request('/api/records', 'POST', dict(BOOK, id='new-record'))['record']
+        self.assertTrue(new['library'])
+        self.assertTrue(self.request('/api/backup', raw=True).startswith(b'SQLite format 3'))
+        self.request('/api/records/' + book['id'], 'DELETE', {'revision': updated['revision']})
+        self.assertEqual(len(self.request('/api/records')['records']), 1)
+
+    def test_database_and_code_files_are_never_served(self):
+        for path in ('/data/reading-passbook.sqlite3', '/data/access-code.txt'):
+            for method in ('GET', 'HEAD'):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.request(path, method)
+                self.assertEqual(error.exception.code, 404)
+                error.exception.close()
+
+    def test_cover_is_cached_and_served_as_image(self):
+        body = b'\xff\xd8\xff' + b'x' * 400
+        response = io.BytesIO(body)
+        with patch.object(server.urllib.request, 'urlopen', return_value=response):
+            cover = server.cover_image(BOOK['isbn'])
+        self.assertEqual(cover, ('image/jpeg', body))
+        with patch.object(server.urllib.request, 'urlopen', side_effect=AssertionError('cache should be used')):
+            self.assertEqual(server.cover_image(BOOK['isbn']), cover)
+        self.assertEqual(self.request('/api/cover?isbn=' + BOOK['isbn'], raw=True), body)
+

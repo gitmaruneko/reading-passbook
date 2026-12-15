@@ -1,0 +1,9 @@
+.git
+data
+work
+outputs
+tools
+__pycache__
+*.sqlite3
+access-code.txt
+test_*
