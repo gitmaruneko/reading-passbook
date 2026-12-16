@@ -6,6 +6,16 @@
 
 個人使用的閱讀紀錄工具：掃描書背 ISBN 後自動查詢書目與封面，記錄閱讀狀態、筆記與價格，並在手機與電腦之間同步。
 
+<table>
+<tr><th>電腦版</th><th>手機版</th></tr>
+<tr>
+<td><img src="docs/screenshots/desktop.png" alt="閱讀存摺電腦版畫面：閱讀統計與近期閱讀書目" width="560"></td>
+<td><img src="docs/screenshots/mobile.png" alt="閱讀存摺手機版畫面：閱讀統計與近期閱讀書目" width="220"></td>
+</tr>
+</table>
+
+<sub>畫面中的書籍與封面皆為虛構範例資料。</sub>
+
 ### 主要功能
 
 - **多種輸入方式**：鍵盤式掃碼槍、手動輸入（ISBN-10／13），以及手機相機即時辨識 EAN-13 條碼（連續兩次相同讀值才採用，降低誤讀）。
