@@ -49,6 +49,14 @@ def validate_record(value, record_id=None):
     record['library'] = value.get('library') is True
     record['currency'] = record['currency'] or 'TWD'
     record['reading'] = record['reading'] or '待閱讀'
+    category = value.get('category')
+    if category is not None and category not in ('', '繪本', '其他書籍'):
+        raise ValueError('Invalid book category')
+    readers = value.get('readers')
+    if readers is not None and (not isinstance(readers, list) or len(readers) > 2 or any(reader not in ('我', '孩子') for reader in readers)):
+        raise ValueError('Invalid readers')
+    record['category'] = category or ''
+    record['readers'] = [reader for reader in ('我', '孩子') if reader in (readers or [])]
     record['id'] = record_id or value.get('id') or str(uuid.uuid4())
     if not isinstance(record['id'], str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}', record['id']):
         raise ValueError('Invalid record ID')

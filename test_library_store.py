@@ -25,6 +25,20 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.store = LibraryStore(self.temporary.name)
 
+    def test_category_and_readers_persist_with_legacy_defaults(self):
+        saved = self.store.save(dict(BOOK, category='繪本', readers=['孩子', '我']))
+        reopened = LibraryStore(self.temporary.name)
+        record = reopened.list_records()[0]
+        self.assertEqual(record['category'], '繪本')
+        self.assertEqual(record['readers'], ['我', '孩子'])
+        self.store.import_legacy([dict(BOOK, id='old-book')])
+        legacy = next(book for book in self.store.list_records() if book['id'] == 'old-book')
+        self.assertEqual(legacy['category'], '')
+        self.assertEqual(legacy['readers'], [])
+        for change in ({'category': '未知分類'}, {'readers': '孩子'}, {'readers': ['別人']}):
+            with self.assertRaises(ValueError):
+                self.store.save(dict(BOOK, **change))
+
     def test_records_access_code_and_database_identity_survive_restart(self):
         self.store.save(BOOK)
         reopened = LibraryStore(self.temporary.name)

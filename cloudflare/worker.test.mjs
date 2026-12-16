@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {parseNclRecord,parseSanminRecord,lookupSanmin,canonicalIsbn} from './books.mjs';
+import {validateRecord} from './worker.mjs';
+
+test('category and reader validation preserves legacy records and rejects unsupported values', () => {
+  const book = {isbn:'9789865730918',title:'Book'};
+  assert.equal(validateRecord(book).category,''); assert.deepEqual(validateRecord(book).readers,[]);
+  assert.deepEqual(validateRecord({...book,category:'繪本',readers:['孩子','我']}).readers,['我','孩子']);
+  assert.throws(() => validateRecord({...book,category:'未知分類'}));
+  assert.throws(() => validateRecord({...book,readers:'我'}));
+  assert.throws(() => validateRecord({...book,readers:['別人']}));
+});
 
 test('Sanmin verifies the product ISBN and uses list price instead of sale price', async t => {
   const product = `<script type="application/ld+json">${JSON.stringify({
@@ -37,7 +47,8 @@ test('NCL parser keeps the exact ISBN volume, price, ROC date and author', () =>
 test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and backup', async t => {
   const code = 'local-test-code-only-1234567890';
   const mf = new Miniflare(await convertV4MiniflareOptions({name:'app',modules:[
-    {type:'ESModule',path:'cloudflare/worker.mjs'}, {type:'ESModule',path:'cloudflare/books.mjs'}],
+    {type:'ESModule',path:'cloudflare/worker.mjs'}, {type:'ESModule',path:'cloudflare/books.mjs'},
+    {type:'ESModule',path:'cloudflare/google-auth.mjs'}],
     compatibilityDate:'2026-12-15', d1Databases:{DB:'test-library'},bindings:{ACCESS_CODE:code},cf:false}));
   t.after(() => mf.dispose());
   const db = await mf.getD1Database('DB');
@@ -50,6 +61,13 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
     if (response.headers.has('Set-Cookie')) cookie = response.headers.get('Set-Cookie').split(';')[0];
     return response;
   }
+  const caches = await mf.getCaches();
+  await caches.default.put('https://test.example/api/book?isbn=9789865730918',new Response(JSON.stringify({
+    isbn:'9789865730918',title:'公開書目快取',lookup_status:'found',warnings:[],
+  }),{headers:{'Content-Type':'application/json','Cache-Control':'public, max-age=21600'}}));
+  const cachedBook = await (await request('/api/book?isbn=986573091X')).json();
+  assert.equal(cachedBook.title,'公開書目快取');
+  assert.equal(cachedBook.isbn,'986573091X');
   assert.equal((await request('/api/records')).status,401);
   assert.equal((await request('/api/backup')).status,401);
   assert.equal((await request('/api/login','POST',{code:'wrong'})).status,401);
@@ -59,11 +77,12 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.doesNotMatch(cookie,new RegExp(code));
   const first = await (await request('/api/records')).json();
   assert.equal(first.storage,'cloudflare-d1'); assert.equal(first.records.length,0);
-  const book = {id:'old-id',isbn:'9789865730918',title:'戰爭來的那天',library:true,price:'340',notes:'原始筆記'};
+  const book = {id:'old-id',isbn:'9789865730918',title:'戰爭來的那天',library:true,price:'340',notes:'原始筆記',category:'繪本',readers:['我','孩子']};
   assert.equal((await (await request('/api/records/import','POST',{records:[book]})).json()).imported,1);
   assert.equal((await (await request('/api/records/import','POST',{records:[book]})).json()).imported,0);
   const saved = await (await request('/api/records/old-id','PUT',{...book,revision:1,notes:'已更新'})).json();
   assert.equal(saved.record.revision,2); assert.equal(saved.record.library,true);
+  assert.equal(saved.record.category,'繪本'); assert.deepEqual(saved.record.readers,['我','孩子']);
   assert.equal((await request('/api/records/old-id','PUT',{...book,revision:1})).status,409);
   assert.equal((await request('/api/records/old-id','DELETE',{revision:1})).status,409);
   const image = new Uint8Array([255,216,255,...Array(400).fill(120)]);
@@ -75,6 +94,7 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.match(backupResponse.headers.get('Content-Disposition'),/\.json/);
   const backup = await backupResponse.json();
   assert.equal(backup.records[0].notes,'已更新'); assert.equal(backup.covers.length,1);
+  assert.equal(backup.records[0].category,'繪本'); assert.deepEqual(backup.records[0].readers,['我','孩子']);
   assert.equal((await request('/api/records/old-id','DELETE',{revision:2})).status,200);
   await request('/api/records/import','POST',{records:[{...book,notes:'另一份舊備份'}]});
   assert.equal((await (await request('/api/records')).json()).records.length,0);

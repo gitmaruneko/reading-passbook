@@ -1,4 +1,5 @@
 import {lookupBook, canonicalIsbn} from './books.mjs';
+import {googleEnabled,googleChallenge,googleLogin,googleSession,googleLogout} from './google-auth.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers:{'Cache-Control':'no-store', ...headers}});
 const error = (message, status = 400) => Object.assign(new Error(message), {status});
@@ -37,6 +38,10 @@ export function validateRecord(value, id) {
   book.id = id || value.id || crypto.randomUUID();
   if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(book.id)) throw error('紀錄 ID 不正確');
   book.library = value.library === true; book.currency ||= 'TWD'; book.reading ||= '待閱讀';
+  if (value.category != null && !['','繪本','其他書籍'].includes(value.category)) throw error('書籍分類不正確');
+  if (value.readers != null && (!Array.isArray(value.readers) || value.readers.length > 2 || value.readers.some(reader => !['我','孩子'].includes(reader)))) throw error('閱讀者不正確');
+  book.category = value.category || '';
+  book.readers = ['我','孩子'].filter(reader => (value.readers || []).includes(reader));
   if (book.cover.startsWith('data:')) {
     const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(book.cover);
     let bytes;
@@ -109,25 +114,57 @@ export default {
     if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       if (!env.DB) throw error('D1 資料庫尚未連接',503);
+      const useGoogle = googleEnabled(env);
+      if (request.method === 'GET' && path === '/api/auth/config') return json({provider:useGoogle ? 'google' : 'code'});
+      if (request.method === 'GET' && path === '/api/auth/google/challenge' && useGoogle) {
+        const challenge = await googleChallenge(request,env);
+        return json({nonce:challenge.nonce,client_id:challenge.client_id},200,{'Set-Cookie':challenge.cookie});
+      }
+      if (request.method === 'POST' && path === '/api/login/google' && useGoogle) {
+        const value = await readJson(request);
+        const login = await googleLogin(request,env,value?.credential);
+        const response = json({ok:true});
+        response.headers.append('Set-Cookie',login.sessionCookie);
+        response.headers.append('Set-Cookie',login.clearChallenge);
+        return response;
+      }
+      if (request.method === 'POST' && path === '/api/logout' && useGoogle) {
+        if (request.headers.get('Origin') !== url.origin) throw error('請求來源無效',403);
+        return json({ok:true},200,{'Set-Cookie':googleLogout(request)});
+      }
       if (request.method === 'GET' && path === '/api/book') {
         const isbn = url.searchParams.get('isbn') || '';
         if (!isbnPattern.test(isbn)) throw error('Invalid ISBN');
-        return json(await lookupBook(isbn,env));
+        const canonical = canonicalIsbn(isbn);
+        const cacheKey = new Request(url.origin + '/api/book?isbn=' + canonical);
+        // Only public catalogue data is cached, never a user's reading records.
+        let cached;
+        try { cached = await caches.default.match(cacheKey); } catch {}
+        if (cached) return json({...await cached.json(),isbn});
+        const book = await lookupBook(canonical,env);
+        if (book.title) {
+          try { await caches.default.put(cacheKey,json(book,200,{'Cache-Control':'public, max-age=21600'})); } catch {}
+        }
+        return json({...book,isbn});
       }
       if (request.method === 'GET' && path === '/api/cover') {
         const isbn = url.searchParams.get('isbn') || '';
         if (!isbnPattern.test(isbn)) throw error('Invalid ISBN');
         return cover(env.DB,isbn);
       }
-      if (typeof env.ACCESS_CODE !== 'string' || env.ACCESS_CODE.length < 24) throw error('尚未設定雲端存取碼',503);
-      const session = await digest('reading-session:v1:' + env.ACCESS_CODE);
-      if (request.method === 'POST' && path === '/api/login') {
-        const value = await readJson(request);
-        if (!equal(value?.code,env.ACCESS_CODE)) return json({error:'存取碼不正確'},401);
-        return json({ok:true},200,{'Set-Cookie':`reading_session=${session}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=31536000${url.protocol === 'https:' ? '; Secure' : ''}`});
+      if (useGoogle) {
+        if (!await googleSession(request,env)) return json({error:'請使用 Google 登入閱讀存摺'},401);
+      } else {
+        if (typeof env.ACCESS_CODE !== 'string' || env.ACCESS_CODE.length < 24) throw error('尚未設定雲端存取碼',503);
+        const session = await digest('reading-session:v1:' + env.ACCESS_CODE);
+        if (request.method === 'POST' && path === '/api/login') {
+          const value = await readJson(request);
+          if (!equal(value?.code,env.ACCESS_CODE)) return json({error:'存取碼不正確'},401);
+          return json({ok:true},200,{'Set-Cookie':`reading_session=${session}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=31536000${url.protocol === 'https:' ? '; Secure' : ''}`});
+        }
+        const cookie = (request.headers.get('Cookie') || '').split(';').map(item => item.trim()).find(item => item.startsWith('reading_session='))?.slice(16) || '';
+        if (!equal(cookie,session)) return json({error:'請輸入閱讀存摺的存取碼'},401);
       }
-      const cookie = (request.headers.get('Cookie') || '').split(';').map(item => item.trim()).find(item => item.startsWith('reading_session='))?.slice(16) || '';
-      if (!equal(cookie,session)) return json({error:'請輸入閱讀存摺的存取碼'},401);
       if (request.method === 'GET' && path === '/api/records') return json(await state(env.DB));
       if (request.method === 'GET' && path === '/api/backup') {
         const data = await state(env.DB);

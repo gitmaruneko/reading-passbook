@@ -25,7 +25,7 @@ export function parseNclRecord(html,isbn) {
     const binding = cells['ISBN(裝訂方式)']?.text || '';
     const ids = binding.match(/97[89][\d-]{10,16}|\d[\d-]{8,12}[\dX]/g) || [];
     if (!ids.some(value => canonicalIsbn(value) === canonicalIsbn(isbn))) continue;
-    if (!fields['書名']) throw new Error('NCL layout changed');
+    if (!fields['書名']) throw responseError('NCL layout changed');
     const volume = /第\s*\d+\s*冊/.exec(binding)?.[0];
     let date = cells['出版年月']?.text || '';
     const roc = /^(\d{2,3})\/(\d{1,2})$/.exec(date);
@@ -40,9 +40,14 @@ export function parseNclRecord(html,isbn) {
   }
   return {};
 }
+const sourceTimeoutMs = 6000;
+const responseError = message => Object.assign(new Error(message),{reason:'response'});
 async function request(url, options = {}) {
-  const response = await fetch(url,{...options,headers:{'User-Agent':'ReadingPassbook/1.0',...options.headers}, signal:AbortSignal.timeout(10000)});
-  if (!response.ok && !(response.status >= 300 && response.status < 400)) throw Object.assign(new Error('Source failed'),{code:response.status});
+  const response = await fetch(url,{...options,headers:{'User-Agent':'ReadingPassbook/1.0',...options.headers}, signal:options.signal || AbortSignal.timeout(sourceTimeoutMs)});
+  if (!response.ok && !(response.status >= 300 && response.status < 400 && options.redirect === 'manual')) {
+    await response.body?.cancel();
+    throw Object.assign(new Error('Source failed'),{code:response.status});
+  }
   return response;
 }
 export function parseSanminRecord(html,isbn,url) {
@@ -61,70 +66,137 @@ export function parseSanminRecord(html,isbn,url) {
   }
   return {};
 }
-export async function lookupSanmin(isbn) {
-  const html = await (await request('https://www.sanmin.com.tw/search?isbn=' + canonicalIsbn(isbn))).text();
+export async function lookupSanmin(isbn,{signal = AbortSignal.timeout(sourceTimeoutMs)} = {}) {
+  const html = await (await request('https://www.sanmin.com.tw/search?isbn=' + canonicalIsbn(isbn),{signal})).text();
   // Only actual search result cards; navigation and recommendations are unrelated books.
-  const ids = [...new Set([...html.matchAll(/<div\b[^>]*\bid=["']Prod(\d+)["'][^>]*\bclass=["']sProduct["']/gi)].map(m => m[1]))];
+  const ids = [...new Set([...html.matchAll(/<div\b([^>]*)>/gi)].filter(m => attribute(m[1],'class').split(/\s+/).includes('sProduct')).map(m => /^Prod(\d+)$/.exec(attribute(m[1],'id'))?.[1]).filter(Boolean))];
   for (const id of ids.slice(0,3)) {
     const url = 'https://www.sanmin.com.tw/product/index/' + id;
-    const book = parseSanminRecord(await (await request(url)).text(),isbn,url);
+    const book = parseSanminRecord(await (await request(url,{signal})).text(),isbn,url);
     if (book.title) return book;
   }
-  if (!ids.length && !/共\s*0\s*筆|查無|沒有找到|找不到/.test(text(html))) throw new Error('Sanmin search layout changed');
+  if (!ids.length && !/共\s*0\s*筆|查無|沒有找到|找不到/.test(text(html))) throw responseError('Sanmin search layout changed');
   return {};
 }
-export async function lookupNcl(isbn) {
+export async function lookupNcl(isbn,{signal = AbortSignal.timeout(sourceTimeoutMs)} = {}) {
   const base = 'https://isbn.ncl.edu.tw/NEW_ISBNNet/'; const cookies = new Map();
   async function read(path) {
     let url = new URL(path,base);
     for (let i = 0; i < 5; i++) {
       if (url.origin !== 'https://isbn.ncl.edu.tw') throw new Error('Unexpected NCL host');
-      const response = await request(url.href,{redirect:'manual',headers:{Cookie:[...cookies].map(([k,v]) => `${k}=${v}`).join('; ')}});
+      const response = await request(url.href,{signal,redirect:'manual',headers:{Cookie:[...cookies].map(([k,v]) => `${k}=${v}`).join('; ')}});
       const list = response.headers.getSetCookie?.() || [response.headers.get('Set-Cookie') || ''];
       for (const item of list) { const part = item.split(';')[0]; const index = part.indexOf('='); if (index > 0) cookies.set(part.slice(0,index),part.slice(index + 1)); }
       if (response.status >= 300 && response.status < 400) { await response.body?.cancel(); url = new URL(response.headers.get('Location'),url); continue; }
       return response.text();
     }
-    throw new Error('NCL redirect limit');
+    throw responseError('NCL redirect limit');
   }
   const html = await read('H30_SearchBooks.php?' + new URLSearchParams({Pact:'Search',Pval:canonicalIsbn(isbn)}));
   const links = [...new Set([...html.matchAll(/<a\b([^>]*)>/gi)].map(m => attribute(m[1],'href').replaceAll('&amp;','&')).filter(link => link.startsWith('main_DisplayRecord.php?')))];
-  if (!links.length && !/找到\s*0\s*筆/.test(text(html))) throw new Error('NCL search layout changed');
+  if (!links.length && !/找到\s*0\s*筆/.test(text(html))) throw responseError('NCL search layout changed');
   for (const link of links.slice(0,3)) { const book = parseNclRecord(await read(link),isbn); if (book.title) return book; }
   return {};
 }
-export async function lookupBook(isbn,env = {}) {
-  const book = {isbn,title:'',authors:'',publisher:'',date:'',cover:'',price:'',currency:'TWD',source:'',warnings:[]};
-  const failed = (source,error) => {
-    const code = error.code >= 100 && error.code <= 599 ? error.code : null;
-    book.warnings.push({source,code,reason:code === 429 ? 'quota' : code ? 'http' : 'network'});
-  };
-  if (/^978(?:957|986|626)/.test(canonicalIsbn(isbn))) {
-    try { Object.assign(book,await lookupSanmin(isbn)); } catch (error) { failed('三民網路書店',error); }
-    if (!book.title) try { Object.assign(book,await lookupNcl(isbn)); } catch (error) { failed('國家圖書館',error); }
+async function lookupGoogle(isbn,{signal,env}) {
+  const params = new URLSearchParams({q:'isbn:' + isbn});
+  if (env.GOOGLE_BOOKS_API_KEY) params.set('key',env.GOOGLE_BOOKS_API_KEY);
+  const data = await (await request('https://www.googleapis.com/books/v1/volumes?' + params,{signal})).json();
+  for (const item of data.items || []) {
+    const v = item.volumeInfo || {};
+    if (!(v.industryIdentifiers || []).some(id => canonicalIsbn(id.identifier) === canonicalIsbn(isbn))) continue;
+    const sale = item.saleInfo?.listPrice || {};
+    if (v.title) return {title:v.title,authors:(v.authors || []).join(', '),publisher:v.publisher || '',date:v.publishedDate || '',
+      cover:(v.imageLinks?.thumbnail || '').replace(/^http:/,'https:'),price:sale.amount ?? '',currency:sale.currencyCode || 'TWD',source:'Google Books'};
   }
-  if (!book.title) {
-    try {
-      const params = new URLSearchParams({q:'isbn:' + isbn}); if (env.GOOGLE_BOOKS_API_KEY) params.set('key',env.GOOGLE_BOOKS_API_KEY);
-      const data = await (await request('https://www.googleapis.com/books/v1/volumes?' + params)).json();
-      for (const item of data.items || []) {
-        const v = item.volumeInfo || {};
-        if (!(v.industryIdentifiers || []).some(id => canonicalIsbn(id.identifier) === canonicalIsbn(isbn))) continue;
-        const sale = item.saleInfo?.listPrice || {};
-        Object.assign(book,{title:v.title || '',authors:(v.authors || []).join(', '),publisher:v.publisher || '',date:v.publishedDate || '',
-          cover:(v.imageLinks?.thumbnail || '').replace(/^http:/,'https:'),price:sale.amount ?? '',currency:sale.currencyCode || 'TWD',source:'Google Books'});
-        break;
-      }
-    } catch (error) { failed('Google Books',error); }
-  }
-  if (!book.title) {
-    try {
-      const key = 'ISBN:' + isbn;
-      const data = (await (await request('https://openlibrary.org/api/books?' + new URLSearchParams({bibkeys:key,jscmd:'data',format:'json'}))).json())[key];
-      if (data) Object.assign(book,{title:data.title || '',authors:(data.authors || []).map(a => a.name).join(', '),publisher:(data.publishers || []).map(p => p.name).join(', '),date:data.publish_date || '',cover:data.cover?.medium || '',source:'Open Library'});
-    } catch (error) { failed('Open Library',error); }
-  }
-  book.cover ||= '/api/cover?isbn=' + isbn;
-  book.lookup_status = book.title ? 'found' : book.warnings.length ? 'incomplete' : 'not_found';
-  return book;
+  return {};
 }
+async function lookupOpenLibrary(isbn,{signal}) {
+  const key = 'ISBN:' + isbn;
+  const data = (await (await request('https://openlibrary.org/api/books?' + new URLSearchParams({bibkeys:key,jscmd:'data',format:'json'}),{signal})).json())[key];
+  return data?.title ? {title:data.title,authors:(data.authors || []).map(a => a.name).join(', '),publisher:(data.publishers || []).map(p => p.name).join(', '),date:data.publish_date || '',cover:data.cover?.medium || '',source:'Open Library'} : {};
+}
+
+// Every source has one budget covering redirects, detail pages and response bodies.
+// A quick fallback waits briefly for a preferred source, never its full timeout.
+async function lookupSources(isbn,env,{timeoutMs,preferenceMs}) {
+  const sources = /^978(?:957|986|626)/.test(isbn)
+    ? [['三民網路書店',lookupSanmin],['國家圖書館',lookupNcl],['Google Books',lookupGoogle],['Open Library',lookupOpenLibrary]]
+    : [['Google Books',lookupGoogle],['Open Library',lookupOpenLibrary]];
+  const states = sources.map(() => ({controller:new AbortController(),done:false}));
+  return new Promise(resolve => {
+    let finished = false, preferenceTimer;
+    function finish() {
+      if (finished) return;
+      finished = true;
+      clearTimeout(preferenceTimer);
+      const match = states.find(state => state.book?.title)?.book || {};
+      const book = {isbn,title:'',authors:'',publisher:'',date:'',cover:'',price:'',currency:'TWD',source:'',...match,
+        warnings:states.flatMap(state => state.warning ? [state.warning] : [])};
+      book.cover ||= '/api/cover?isbn=' + isbn;
+      book.lookup_status = book.title ? 'found' : book.warnings.length ? 'incomplete' : 'not_found';
+      for (const state of states) {
+        clearTimeout(state.timer);
+        state.controller.abort();
+      }
+      resolve(book);
+    }
+    function check() {
+      if (finished) return;
+      const first = states.findIndex(state => state.book?.title);
+      if (first >= 0) {
+        if (states.slice(0,first).every(state => state.done)) finish();
+        else preferenceTimer ??= setTimeout(finish,preferenceMs);
+      } else if (states.every(state => state.done)) finish();
+    }
+    function settle(index,book,error) {
+      const state = states[index];
+      if (finished || state.done) return;
+      state.done = true;
+      clearTimeout(state.timer);
+      state.book = book;
+      if (error) {
+        const code = error.code >= 100 && error.code <= 599 ? error.code : null;
+        state.warning = {source:sources[index][0],code,reason:code === 429 ? 'quota' : code ? 'http'
+          : error.name === 'TimeoutError' ? 'timeout' : error.reason || (error instanceof SyntaxError ? 'response' : 'network')};
+      }
+      check();
+    }
+    sources.forEach(([,lookup],index) => {
+      const state = states[index];
+      state.timer = setTimeout(() => {
+        settle(index,null,Object.assign(new Error('Source timed out'),{name:'TimeoutError'}));
+        state.controller.abort();
+      },timeoutMs);
+      Promise.resolve().then(() => lookup(isbn,{signal:state.controller.signal,env}))
+        .then(book => settle(index,book),error => settle(index,null,error));
+    });
+  });
+}
+
+export function createBookLookup({timeoutMs = sourceTimeoutMs,preferenceMs = 350,cacheTtlMs = 6 * 60 * 60 * 1000,maxEntries = 128} = {}) {
+  const cache = new Map(), pending = new Map();
+  return async (value,env = {}) => {
+    const isbn = canonicalIsbn(value), cached = cache.get(isbn);
+    let book;
+    if (cached?.expires > Date.now()) book = cached.book;
+    else {
+      cache.delete(isbn);
+      let task = pending.get(isbn);
+      if (!task) {
+        task = lookupSources(isbn,env,{timeoutMs,preferenceMs}).then(result => {
+          // Never cache an outage or a miss; the next scan can recover immediately.
+          if (result.title) {
+            cache.set(isbn,{book:result,expires:Date.now() + cacheTtlMs});
+            if (cache.size > maxEntries) cache.delete(cache.keys().next().value);
+          }
+          return result;
+        }).finally(() => pending.delete(isbn));
+        pending.set(isbn,task);
+      }
+      book = await task;
+    }
+    return {...structuredClone(book),isbn:value};
+  };
+}
+export const lookupBook = createBookLookup();

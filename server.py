@@ -246,6 +246,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path)
+        if path.path == '/api/auth/config':
+            self.respond_json({'provider': 'code'})
+            return
         if path.path in ('/api/records', '/api/backup'):
             if not self.authenticated():
                 return
