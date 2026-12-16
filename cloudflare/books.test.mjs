@@ -107,6 +107,19 @@ test('misses and outages are never cached, and an expired success is refreshed',
   assert.equal((await missing(isbn)).lookup_status,'not_found');
 });
 
+test('international ISBNs fall back to Sanmin when Google and Open Library miss', async t => {
+  const foreign = '9780071203715';
+  t.mock.method(globalThis,'fetch',async url => {
+    if (String(url).includes('googleapis')) return new Response('',{status:429});
+    if (String(url).includes('/search?')) return new Response('<div class="sProduct" id="Prod400041">');
+    if (String(url).includes('/product/')) return new Response(`<script type="application/ld+json">${JSON.stringify({isbn:foreign,name:'Six-Way Paragraphs'})}</script>`);
+    return Response.json({});
+  });
+  const book = await createBookLookup()(foreign);
+  assert.equal(book.title,'Six-Way Paragraphs');
+  assert.equal(book.source,'三民網路書店');
+});
+
 test('Google results must match the scanned ISBN even when their response is fastest', async t => {
   t.mock.method(globalThis,'fetch',async url => String(url).includes('googleapis')
     ? Response.json({items:[{volumeInfo:{title:'Wrong book',industryIdentifiers:[{identifier:'9780140328721'}]}}]})

@@ -73,7 +73,7 @@ npm run cloud:deploy
 - 本機 SQLite 也可先轉成 JSON：`python scripts/migrate_to_cloud.py --export data/library-backup.json`。輸出檔若已存在會拒絕覆寫。
 - D1 另提供 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)；仍建議定期下載完整 JSON，另存到自己的備份位置。
 
-雲端台灣書目優先使用三民網路書店，逐筆核對 ISBN；讀取明確標示的定價，不把折扣價當定價。未取得書目時再查國圖、Google Books 與 Open Library。本機 Python 版仍以國圖為優先來源。
+雲端台灣書目優先使用三民網路書店，逐筆核對 ISBN；讀取明確標示的定價，不把折扣價當定價。未取得書目時再查國圖、Google Books 與 Open Library。其他 ISBN 先查 Google Books 與 Open Library，查不到時再以三民網路書店（含外文書）補查。本機 Python 版仍以國圖為優先來源。
 
 ## 電腦啟動
 

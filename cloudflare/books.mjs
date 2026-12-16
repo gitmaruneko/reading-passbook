@@ -122,7 +122,8 @@ async function lookupOpenLibrary(isbn,{signal}) {
 async function lookupSources(isbn,env,{timeoutMs,preferenceMs}) {
   const sources = /^978(?:957|986|626)/.test(isbn)
     ? [['三民網路書店',lookupSanmin],['國家圖書館',lookupNcl],['Google Books',lookupGoogle],['Open Library',lookupOpenLibrary]]
-    : [['Google Books',lookupGoogle],['Open Library',lookupOpenLibrary]];
+    // Sanmin also stocks imported books, so it backs up the international catalogues.
+    : [['Google Books',lookupGoogle],['Open Library',lookupOpenLibrary],['三民網路書店',lookupSanmin]];
   const states = sources.map(() => ({controller:new AbortController(),done:false}));
   return new Promise(resolve => {
     let finished = false, preferenceTimer;
