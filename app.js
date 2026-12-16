@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const csvFields = ['title','authors','publisher','date','price','currency','reading','adultCategory','childCategory','notes'];
 const fields = csvFields.filter(key => !['reading','adultCategory','childCategory'].includes(key));
 const shelfFilters = {topic:null,readers:[]};
+const readerButtons = {filterMe:'我',filterChild:'孩子'};
 // Match the most specific catalogue fields first. Within each field, first rule wins.
 const changedCategories = new Set();
 const classifications = [
@@ -581,10 +582,10 @@ function renderCategoryStats(eligible) {
   panel.hidden = !shelfFilters.readers.length;
   for (const {reader,key,rules} of classifications) {
     if (!shelfFilters.readers.includes(reader)) continue;
-    const heading = document.createElement('h4');
-    heading.textContent = reader + ' · 分類與定價';
     const group = document.createElement('div');
     group.className = 'category-grid';
+    group.setAttribute('role','group');
+    group.setAttribute('aria-label',reader + '的分類');
     const totals = new Map([...categoryNames(rules),''].map(name => [name,{count:0,cents:0}]));
     for (const book of eligible) {
       if (!book.readers?.includes(reader)) continue;
@@ -608,10 +609,14 @@ function renderCategoryStats(eligible) {
       button.id = key+'Stats'+name;
       group.append(button);
     }
-    panel.append(heading,group);
+    panel.append(group);
   }
 }
 function renderShelf() {
+  for (const [id,reader] of Object.entries(readerButtons)) {
+    $(id).setAttribute('aria-pressed',String(shelfFilters.readers.includes(reader)));
+  }
+  $('clearShelfFilters').hidden = !shelfFilters.readers.length;
   const eligible = records.filter(book =>
     !shelfFilters.readers.length || shelfFilters.readers.some(reader => book.readers?.includes(reader))
   );
@@ -642,15 +647,19 @@ $('openBookshelf').onclick = () => {
   $('journalView').hidden = true; $('bookshelfView').hidden = false;
   $('openBookshelf').setAttribute('aria-expanded','true');
 };
-function filterReaders() {
-  shelfFilters.topic = null;
-  shelfFilters.readers = [$('filterMe').checked ? '我' : '',$('filterChild').checked ? '孩子' : ''].filter(Boolean); renderShelf();
+for (const [id,reader] of Object.entries(readerButtons)) {
+  $(id).onclick = () => {
+    const {readers} = shelfFilters;
+    shelfFilters.readers = readers.includes(reader) ? readers.filter(r => r !== reader) : [...readers,reader];
+    shelfFilters.topic = null;
+    renderShelf();
+  };
 }
-$('filterMe').addEventListener('change',filterReaders); $('filterChild').addEventListener('change',filterReaders);
 $('clearShelfFilters').onclick = () => {
   shelfFilters.topic = null;
   shelfFilters.readers = [];
-  $('filterMe').checked = false; $('filterChild').checked = false; renderShelf();
+  renderShelf();
+  $('filterMe').focus();
 };
 function priceLabel(book) {
   if (book.price === '' || book.price == null) return '價格未填';

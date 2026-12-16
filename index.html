@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261216-11"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261216-13"></head>
 <body>
 <header>
 <nav aria-label="主要導覽">
@@ -102,14 +102,23 @@
 </div>
 <section id="bookshelfView" hidden aria-labelledby="shelfHeading">
 <div class="shelf-heading"><h2 id="shelfHeading">我的書冊</h2></div>
-<div class="panel shelf-filters">
-<fieldset class="reader-options"><legend>閱讀者（可複選）</legend><label class="checkbox-field"><input id="filterMe" type="checkbox">我</label><label class="checkbox-field"><input id="filterChild" type="checkbox">孩子</label><button id="clearShelfFilters" type="button" class="secondary">清除篩選</button></fieldset>
-<p class="muted">勾選閱讀者查看各分類冊數與定價。點選分類篩選書目，再點一次取消。</p>
-<div id="categoryStats" hidden></div>
+<div class="collection">
+<div class="asset-heading">
+<h3 class="totals-heading">全部書籍資產總計</h3>
+<button id="clearShelfFilters" type="button" class="secondary" hidden>清除篩選</button>
 </div>
-<div class="collection"><div class="listhead"><h4 class="totals-heading">全部書籍資產總計</h4></div>
 <p id="shelfStatus" class="muted" role="status" aria-live="polite"></p>
-<div class="price-totals" aria-label="全部書籍依閱讀者統計資產" aria-live="polite"><div class="price-total"><span>我的資產</span><strong id="shelfMyPriceTotal">NT$ 0</strong></div><div class="price-total"><span>孩子的資產</span><strong id="shelfChildPriceTotal">NT$ 0</strong></div></div><p class="rate-note muted" id="shelfRateNote" hidden></p><p id="shelfCount" class="muted" role="status" aria-live="polite"></p><ul id="shelfList" class="book-list"></ul></div>
+<div class="price-totals" role="group" aria-label="依閱讀者篩選書籍">
+<button type="button" id="filterMe" class="price-total" aria-pressed="false" aria-controls="categoryStats shelfList">
+<span>我的資產</span><strong id="shelfMyPriceTotal">NT$ 0</strong>
+</button>
+<button type="button" id="filterChild" class="price-total" aria-pressed="false" aria-controls="categoryStats shelfList">
+<span>孩子的資產</span><strong id="shelfChildPriceTotal">NT$ 0</strong>
+</button>
+</div>
+<p class="rate-note muted" id="shelfRateNote" hidden></p>
+<div id="categoryStats" hidden></div>
+<p id="shelfCount" class="muted" role="status" aria-live="polite"></p><ul id="shelfList" class="book-list"></ul></div>
 </section>
 </main><footer id="storageLocation">閱讀存摺 · 正在確認儲存位置</footer>
 <dialog id="duplicateDialog" aria-labelledby="duplicateHeading" aria-describedby="duplicateIsbn">
@@ -125,5 +134,5 @@
 <p id="detailStatus" role="status" aria-live="polite"></p>
 <div class="actions"><button id="editBook" type="button">編輯紀錄</button><button id="deleteBook" type="button" class="secondary">刪除紀錄</button></div>
 </dialog>
-<script src="/app.js?v=20261216-11"></script>
+<script src="/app.js?v=20261216-13"></script>
 </body></html>

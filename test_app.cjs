@@ -491,7 +491,7 @@ test('TWD totals convert currencies, count shared books in both, and ignore miss
   assert.equal(ui.get('shelfChildPriceTotal').textContent,ui.get('childPriceTotal').textContent);
   ui.get('openBookshelf').onclick();
   assert.equal(ui.get('rateNote').hidden,true);
-  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
+  ui.get('filterChild').onclick();
   assert.equal(ui.get('shelfMyPriceTotal').textContent,'NT$ 1,062');
 });
 
@@ -565,9 +565,9 @@ test('bookshelf combines category and reader filters without duplicating shared 
   assert.equal(ui.get('journalView').hidden,true);
   assert.equal(ui.get('bookshelfView').hidden,false);
   assert.equal(ui.get('shelfList').children.length,4);
-  ui.get('filterMe').checked = true; ui.get('filterMe').listeners.change();
+  ui.get('filterMe').onclick();
   assert.equal(ui.get('shelfList').children.length,2);
-  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
+  ui.get('filterChild').onclick();
   assert.equal(ui.get('shelfList').children.length,3);
   const selectTopic = name => ui.get('categoryStats').children.flatMap(group => group.children)
     .find(button => button.textContent.startsWith(name)).onclick();
@@ -579,7 +579,7 @@ test('bookshelf combines category and reader filters without duplicating shared 
   ui.get('clearShelfFilters').onclick();
   assert.equal(ui.get('shelfList').children.length,4);
   assert.match(contentText(ui.get('shelfList')),/舊紀錄/);
-  ui.get('filterMe').checked = true; ui.get('filterMe').listeners.change();
+  ui.get('filterMe').onclick();
   selectTopic('教育');
   assert.match(contentText(ui.get('shelfList')),/沒有符合條件/);
   assert.equal(ui.get('openBookshelf').attributes['aria-expanded'],'true');
@@ -589,14 +589,14 @@ test('bookshelf combines category and reader filters without duplicating shared 
   assert.equal(ui.get('openBookshelf').attributes['aria-expanded'],'false');
   ui.get('openBookshelf').onclick();
   assert.equal(ui.get('bookshelfView').hidden,false);
-  assert.equal(ui.get('filterMe').checked,true);
+  assert.equal(ui.get('filterMe').attributes['aria-pressed'],'true');
 });
 
 test('editing from bookshelf saves category and both readers and updates the filtered list', async () => {
   const ui = setup({savedRecords:[{...exampleBook,category:'繪本',childCategory:'故事',readers:['孩子']}]}); await ui.ready;
   ui.get('openBookshelf').onclick();
-  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
-  ui.get('categoryStats').children[1].children.find(b => b.textContent.startsWith('故事')).onclick();
+  ui.get('filterChild').onclick();
+  ui.get('categoryStats').children[0].children.find(b => b.textContent.startsWith('故事')).onclick();
   ui.get('shelfList').children[0].children[0].onclick();
   assert.doesNotMatch(contentText(ui.get('bookDetailFields')),/書籍類型|繪本/);
   assert.match(contentText(ui.get('bookDetailFields')),/故事/);
@@ -746,14 +746,17 @@ test('category filters count shared books once per reader and include unclassifi
     {...exampleBook,adultCategory:'人文',childCategory:'故事',readers:['我','孩子'],price:'101',currency:'JPY'},
     {...exampleBook,id:'legacy',readers:['我']},
   ]}); await ui.ready;
-  ui.get('filterMe').checked = true; ui.get('filterMe').listeners.change();
+  ui.get('filterMe').onclick();
   const stats = ui.get('categoryStats');
   assert.match(contentText(stats),/人文 · 1 本NT\$ 26/);
   assert.match(contentText(stats),/未分類 · 1 本NT\$ 350/);
   assert.doesNotMatch(contentText(stats),/故事/);
-  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
+  ui.get('filterChild').onclick();
   assert.match(contentText(stats),/故事 · 1 本NT\$ 26/);
-  stats.children[3].children.find(b => b.textContent.startsWith('故事')).onclick();
+  assert.equal(stats.children.length,2);
+  assert.equal(stats.children[0].attributes['aria-label'],'我的分類');
+  assert.equal(stats.children[1].attributes['aria-label'],'孩子的分類');
+  stats.children[1].children.find(b => b.textContent.startsWith('故事')).onclick();
   assert.equal(ui.get('shelfList').children.length,1);
   ui.get('clearShelfFilters').onclick();
   assert.equal(ui.get('shelfList').children.length,2);
@@ -780,4 +783,37 @@ test('reader checkboxes allow one category each and remember a cleared recommend
   ui.get('addDuplicate').onclick();
   assert.equal(checkedCategory(ui,'adultCategory'),'');
   assert.equal(checkedCategory(ui,'childCategory'),'知識');
+});
+
+test('asset buttons toggle readers, reset the topic and restore the full shelf', async () => {
+  const ui = setup({initialRemoteRecords:[
+    {...exampleBook,readers:['我'],adultCategory:'教育'},
+    {...exampleBook,id:'child',readers:['孩子'],childCategory:'故事'},
+    {...exampleBook,id:'legacy'},
+  ]});
+  await ui.ready;
+  ui.get('openBookshelf').onclick();
+  const me = ui.get('filterMe'), child = ui.get('filterChild'), clear = ui.get('clearShelfFilters');
+  const count = () => ui.get('shelfList').children.length;
+  assert.equal(clear.hidden,true);
+  me.onclick();
+  assert.equal(clear.hidden,false);
+  assert.equal(me.attributes['aria-pressed'],'true');
+  assert.equal(count(),1);
+  ui.get('categoryStats').children[0].children.find(b => b.textContent.startsWith('教育')).onclick();
+  child.onclick();
+  assert.equal(count(),2);
+  me.onclick();
+  assert.equal(me.attributes['aria-pressed'],'false');
+  assert.equal(child.attributes['aria-pressed'],'true');
+  assert.equal(count(),1);
+  assert.doesNotMatch(contentText(ui.get('categoryStats')),/教育/);
+  child.onclick();
+  assert.equal(count(),3);
+  assert.equal(ui.get('categoryStats').hidden,true);
+  assert.equal(clear.hidden,true);
+  me.onclick(); child.onclick(); clear.onclick();
+  assert.equal(count(),3);
+  assert.equal(child.attributes['aria-pressed'],'false');
+  assert.equal(me.attributes['aria-pressed'],'false');
 });
