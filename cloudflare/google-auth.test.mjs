@@ -69,6 +69,10 @@ test('real Worker requires Google instead of old code cookies and keeps existing
   for (const sql of (await readFile(new URL('migrations/0001_library.sql',import.meta.url),'utf8')).split(';').filter(s => s.trim())) await db.prepare(sql).run();
   await db.prepare('INSERT INTO records VALUES (?,?,1,?)').bind('existing',JSON.stringify({id:'existing',title:'Existing book'}),'2026-12-15').run();
   const dispatch = (path,options = {}) => mf.dispatchFetch(origin + path,options);
+  const coverPath = '/api/cover?isbn=9789865730918';
+  const image = new Uint8Array([255,216,255,...Array(400).fill(120)]);
+  await db.prepare('INSERT INTO covers VALUES (?,?,?)').bind('9789865730918','image/jpeg',image.buffer).run();
+  assert.equal((await dispatch(coverPath)).status,401);
   assert.equal((await (await dispatch('/api/auth/config')).json()).provider,'google');
   const legacyHash = Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('reading-session:v1:' + env.ACCESS_CODE))).toString('hex');
   assert.equal((await dispatch('/api/records',{headers:{Cookie:'reading_session=' + legacyHash}})).status,401);
@@ -83,10 +87,14 @@ test('real Worker requires Google instead of old code cookies and keeps existing
   assert.equal(login.status,200,login.status === 200 ? '' : await login.text());
   const cookie = login.headers.getSetCookie().find(s => s.startsWith('reading_google_session=')).split(';')[0];
   const library = await (await dispatch('/api/records',{headers:{Cookie:cookie}})).json();
+  const cover = await dispatch(coverPath,{headers:{Cookie:cookie}});
+  assert.equal(cover.headers.get('Cache-Control'),'private, no-store');
+  assert.deepEqual(new Uint8Array(await cover.arrayBuffer()),image);
   assert.equal(library.records[0].title,'Existing book');
   const sessionKey = await db.prepare("SELECT value FROM metadata WHERE key='google_session_key'").first();
   assert.equal(sessionKey.value.length >= 32,true);
   assert.notEqual(sessionKey.value,env.ACCESS_CODE);
   assert.equal((await dispatch('/api/logout',{method:'POST',headers:{Origin:origin,Cookie:cookie}})).status,200);
+  assert.equal((await dispatch(coverPath)).status,401);
   assert.equal((await dispatch('/api/records')).status,401);
 });

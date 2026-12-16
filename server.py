@@ -265,6 +265,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
         elif path.path == '/api/cover':
+            if not self.authenticated():
+                return
             isbn = urllib.parse.parse_qs(path.query).get('isbn', [''])[0]
             if not re.fullmatch(r'(?:97[89]\d{10}|\d{9}[\dX])', isbn):
                 self.send_error(400, 'Invalid ISBN')
@@ -277,7 +279,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', mime)
             self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.send_header('Cache-Control', 'private, no-store')
+            self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.end_headers()
             self.wfile.write(body)

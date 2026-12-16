@@ -4,9 +4,11 @@ const fields = csvFields.filter(key => key !== 'reading');
 const shelfFilters = {category:'all',readers:[]};
 const categoryButtons = {categoryAll:'all',categoryPicture:'繪本',categoryOther:'其他書籍',categoryNone:''};
 const storageKey = 'reading-passbook-v1';
-let records = [];
-try { records = JSON.parse(localStorage.getItem(storageKey) || '[]'); if (!Array.isArray(records)) records = []; } catch {}
-const legacyRecords = records.slice();
+let records = [], legacyRecords = [], sessionVersion = 0;
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+  if (Array.isArray(saved)) legacyRecords = saved;
+} catch {}
 let databaseConnected = false, editingRevision = null, activeSource = '', activeSourceUrl = '', editorRun = 0, coverLoading = false;
 let authProvider = 'code', googleLoading = false, googleScript = null;
 let activeIsbn = '', editingId = null, coverUrl = '', stream = null, scanning = false, reader = null, controls = null;
@@ -49,17 +51,47 @@ function connectionStatus(message) {
   $('connectionStatus').textContent = message;
   $('connectionStatus').hidden = !message;
 }
+function clearLibrary() {
+  sessionVersion++;
+  editorRun++;
+  lookupRun++;
+  lookupController?.abort();
+  databaseConnected = false;
+  records = [];
+  editingId = editingRevision = null;
+  activeIsbn = coverUrl = '';
+  $('cover').onload = $('cover').onerror = null;
+  $('cover').removeAttribute('src');
+  $('cover').hidden = true;
+  $('bookDetailCover').replaceChildren();
+  $('bookDetailFields').replaceChildren();
+  $('bookDetailTitle').textContent = '';
+  $('duplicateList').replaceChildren();
+  $('bookDialog').close();
+  $('duplicateDialog').close();
+  $('editBook').onclick = $('deleteBook').onclick = $('addDuplicate').onclick = null;
+  $('editor').reset();
+  $('editor').hidden = $('logout').hidden = $('downloadLegacy').hidden = true;
+  $('saveBook').disabled = true;
+  $('connectionPanel').hidden = false;
+  setEntryOpen(false);
+  showJournal();
+  render();
+}
 async function api(path, options = {}, raw = false) {
+  const version = sessionVersion;
   const response = await fetch(path, {...options, credentials:'same-origin', headers:{
     'ngrok-skip-browser-warning':'1', ...(options.body ? {'Content-Type':'application/json'} : {}), ...options.headers,
   }});
+  if (version !== sessionVersion) throw new Error('登入狀態已變更。');
   if (!response.ok) {
     let message = '資料庫暫時無法連線，請稍後重試。';
     try { message = (await response.json()).error || message; } catch {}
     const error = new Error(message); error.status = response.status;
     if (response.status === 401) {
+      if (databaseConnected) clearLibrary();
       showJournal();
-      databaseConnected = false; $('connectionPanel').hidden = false; $('saveBook').disabled = true;
+      $('connectionPanel').hidden = false; $('saveBook').disabled = true;
       connectionStatus('尚未連接資料庫');
     }
     throw error;
@@ -67,9 +99,11 @@ async function api(path, options = {}, raw = false) {
   return raw ? response : response.json();
 }
 async function loadLibrary() {
+  const version = sessionVersion;
   $('refreshRecords').disabled = true;
   try {
     let data = await api('/api/records');
+    if (version !== sessionVersion) return false;
     if (!Array.isArray(data.records) || !data.database_id) throw new Error('資料庫回應不完整，請重新整理後再試。');
     const storageName = data.storage === 'cloudflare-d1' ? 'Cloudflare 雲端資料庫' : '電腦資料庫';
     let migrated = false;
@@ -78,6 +112,7 @@ async function loadLibrary() {
       let imported = 0;
       for (let i = 0; i < legacyRecords.length; i += 20) {
         data = await api('/api/records/import', {method:'POST', body:JSON.stringify({records:legacyRecords.slice(i,i + 20)})});
+        if (version !== sessionVersion) return false;
         imported += data.imported || 0;
       }
       // Keep the old browser data intact even after a successful migration.
@@ -86,6 +121,7 @@ async function loadLibrary() {
     }
     records = data.records;
     databaseConnected = true;
+    $('downloadLegacy').hidden = !legacyRecords.length;
     $('connectionPanel').hidden = true; $('saveBook').disabled = coverLoading;
     connectionStatus('');
     $('logout').hidden = authProvider !== 'google';
@@ -151,9 +187,7 @@ $('logout').onclick = async () => {
   try {
     await api('/api/logout',{method:'POST',body:'{}'});
     window.google?.accounts?.id?.disableAutoSelect();
-    databaseConnected = false; records = []; render(); stopCamera(); showJournal();
-    $('bookDialog').close(); $('editor').hidden = true; $('logout').hidden = true;
-    $('saveBook').disabled = true; $('connectionPanel').hidden = false;
+    clearLibrary();
     connectionStatus('已登出');
     await startGoogleLogin();
   } catch (error) { connectionStatus(error.message); }
@@ -174,7 +208,7 @@ async function initializeLibrary() {
   }
 }
 $('refreshRecords').onclick = loadLibrary;
-$('downloadLegacy').hidden = !legacyRecords.length;
+$('downloadLegacy').hidden = true;
 function downloadJson(value, filename) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value)], {type:'application/json'}));
   const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
@@ -208,13 +242,15 @@ $('backupFile').addEventListener('change', async () => {
 });
 function coverEndpoint(isbn) { return '/api/cover?isbn=' + encodeURIComponent(isbn); }
 function setCoverImage(img, cover, isbn, onFailure = () => {}) {
-  const fallback = coverEndpoint(isbn);
-  let retried = !cover || cover === fallback;
+  // Avoid reusing responses stored under the old public cache policy.
+  const endpoint = coverEndpoint(isbn);
+  const fallback = endpoint + '&private=1';
+  let retried = !cover || cover === endpoint;
   img.onerror = () => {
     if (!retried) { retried = true; img.src = fallback; }
     else onFailure();
   };
-  img.src = cover || fallback;
+  img.src = retried ? fallback : cover;
 }
 function previewCover() {
   $('cover').hidden = false; $('coverMessage').textContent = '正在載入封面…';
@@ -374,9 +410,11 @@ $('editor').addEventListener('submit', async e => {
   book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
   $('saveBook').disabled = true;
   try {
+    const version = sessionVersion;
     const data = await api(editingId ? '/api/records/' + encodeURIComponent(editingId) : '/api/records', {
       method: editingId ? 'PUT' : 'POST', body:JSON.stringify(book),
     });
+    if (version !== sessionVersion) return;
     if (editingId) records = records.map(r => r.id === editingId ? data.record : r);
     else records.unshift(data.record);
     $('editor').hidden = true; $('isbn').value = ''; editingId = null; editingRevision = null;

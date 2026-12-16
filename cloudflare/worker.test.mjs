@@ -70,6 +70,7 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.equal(cachedBook.isbn,'986573091X');
   assert.equal((await request('/api/records')).status,401);
   assert.equal((await request('/api/backup')).status,401);
+  assert.equal((await request('/api/cover?isbn=9789865730918')).status,401);
   assert.equal((await request('/api/login','POST',{code:'wrong'})).status,401);
   const login = await request('/api/login','POST',{code});
   assert.equal(login.status,200); assert.match(login.headers.get('Set-Cookie'),/HttpOnly/);
@@ -89,6 +90,8 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   await db.prepare('INSERT INTO covers VALUES (?,?,?)').bind(book.isbn,'image/jpeg',image.buffer).run();
   const cover = await request('/api/cover?isbn=' + book.isbn);
   assert.equal(cover.status,200); assert.equal(cover.headers.get('Content-Type'),'image/jpeg');
+  assert.equal(cover.headers.get('Cache-Control'),'private, no-store');
+  assert.equal(cover.headers.get('Cross-Origin-Resource-Policy'),'same-origin');
   assert.equal((await cover.arrayBuffer()).byteLength,image.length);
   const backupResponse = await request('/api/backup');
   assert.match(backupResponse.headers.get('Content-Disposition'),/\.json/);
@@ -102,6 +105,7 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.equal((await (await request('/api/records/import','POST',{records:[{...book,id:'already-deleted'}]})).json()).imported,0);
   assert.equal((await request('/api/covers/import','POST',{covers:[{isbn:'9789862942086',mime:'image/jpeg',base64:Buffer.from(image).toString('base64')}]})).status,200);
   assert.equal((await request('/api/cover?isbn=9789862942086')).status,200);
+  assert.equal((await mf.dispatchFetch('https://test.example/api/cover?isbn=9789862942086')).status,401);
   const created = await (await request('/api/records','POST',{...book,id:'new-id'})).json();
   assert.equal(created.record.title,book.title);
   const again = await (await request('/api/records')).json();

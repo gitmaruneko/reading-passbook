@@ -136,7 +136,7 @@ class ApiTests(unittest.TestCase):
         self.request('/api/login', 'POST', {'code': self.store.access_code})
 
     def test_personal_records_and_backups_require_access_code(self):
-        for path in ('/api/records', '/api/backup'):
+        for path in ('/api/records', '/api/backup', '/api/cover?isbn=' + BOOK['isbn']):
             with self.assertRaises(urllib.error.HTTPError) as error:
                 self.request(path)
             self.assertEqual(error.exception.code, 401)
@@ -176,5 +176,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(cover, ('image/jpeg', body))
         with patch.object(server.urllib.request, 'urlopen', side_effect=AssertionError('cache should be used')):
             self.assertEqual(server.cover_image(BOOK['isbn']), cover)
-        self.assertEqual(self.request('/api/cover?isbn=' + BOOK['isbn'], raw=True), body)
+        path = '/api/cover?isbn=' + BOOK['isbn']
+        with patch.object(server, 'cover_image') as lookup:
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.request(path)
+            self.assertEqual(error.exception.code, 401)
+            error.exception.close()
+            lookup.assert_not_called()
+        self.login()
+        request = urllib.request.Request(self.base + path, headers={'Cookie': self.cookie})
+        with urllib.request.urlopen(request) as result:
+            self.assertEqual(result.headers['Cache-Control'], 'private, no-store')
+            self.assertEqual(result.headers['Cross-Origin-Resource-Policy'], 'same-origin')
+            self.assertEqual(result.read(), body)
 

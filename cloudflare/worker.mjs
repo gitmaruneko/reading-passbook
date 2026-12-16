@@ -88,10 +88,16 @@ async function importRecords(db, values) {
   const result = await db.batch(statements);
   return result.slice(0,-1).reduce((sum,r) => sum + r.meta.changes,0);
 }
+function coverResponse(bytes, mime) {
+  return new Response(bytes, {headers:{
+    'Content-Type':mime, 'Cache-Control':'private, no-store',
+    'Cross-Origin-Resource-Policy':'same-origin', 'X-Content-Type-Options':'nosniff',
+  }});
+}
 async function cover(db, isbn) {
   isbn = canonicalIsbn(isbn);
   const cached = await db.prepare('SELECT mime,body FROM covers WHERE isbn=?').bind(isbn).first();
-  if (cached) return new Response(new Uint8Array(cached.body), {headers:{'Content-Type':cached.mime,'Cache-Control':'public, max-age=86400','X-Content-Type-Options':'nosniff'}});
+  if (cached) return coverResponse(new Uint8Array(cached.body), cached.mime);
   const urls = [];
   if (isbn.startsWith('978')) { const stem = isbn.slice(3,12); urls.push(`https://cdnec.sanmin.com.tw/product_images/${stem.slice(0,3)}/${stem}.jpg`); }
   urls.push(`https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false`);
@@ -103,7 +109,7 @@ async function cover(db, isbn) {
       const bytes = new Uint8Array(await response.arrayBuffer()); const mime = imageType(bytes);
       if (!mime || bytes.length <= 300 || bytes.length > 1024 * 1024) continue;
       await db.prepare('INSERT OR REPLACE INTO covers VALUES (?,?,?)').bind(isbn,mime,bytes.buffer).run();
-      return new Response(bytes,{headers:{'Content-Type':mime,'Cache-Control':'public, max-age=86400','X-Content-Type-Options':'nosniff'}});
+      return coverResponse(bytes, mime);
     } catch {}
   }
   return new Response('Cover unavailable',{status:404,headers:{'Cache-Control':'no-store'}});
@@ -147,11 +153,6 @@ export default {
         }
         return json({...book,isbn});
       }
-      if (request.method === 'GET' && path === '/api/cover') {
-        const isbn = url.searchParams.get('isbn') || '';
-        if (!isbnPattern.test(isbn)) throw error('Invalid ISBN');
-        return cover(env.DB,isbn);
-      }
       if (useGoogle) {
         if (!await googleSession(request,env)) return json({error:'請使用 Google 登入閱讀存摺'},401);
       } else {
@@ -164,6 +165,12 @@ export default {
         }
         const cookie = (request.headers.get('Cookie') || '').split(';').map(item => item.trim()).find(item => item.startsWith('reading_session='))?.slice(16) || '';
         if (!equal(cookie,session)) return json({error:'請輸入閱讀存摺的存取碼'},401);
+      }
+      // Imported covers and public catalogue images share the same ISBN table.
+      if (request.method === 'GET' && path === '/api/cover') {
+        const isbn = url.searchParams.get('isbn') || '';
+        if (!isbnPattern.test(isbn)) throw error('Invalid ISBN');
+        return await cover(env.DB,isbn);
       }
       if (request.method === 'GET' && path === '/api/records') return json(await state(env.DB));
       if (request.method === 'GET' && path === '/api/backup') {

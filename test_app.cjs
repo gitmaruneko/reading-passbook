@@ -22,6 +22,8 @@ function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], 
       append(...items) { items.forEach(item => { item.parentNode = this; this.children.push(item); }); },
       replaceChildren(...items) { this.children = []; this.append(...items); },
       setAttribute(name, value) { this.attributes[name] = value; },
+      removeAttribute(name) { delete this.attributes[name]; delete this[name]; },
+      reset() {},
       remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(item => item !== this); },
       showModal() { this.open = true; }, close() { this.open = false; }, scrollIntoView() {},
       play: async () => {}, focus() {}};
@@ -361,8 +363,9 @@ test('equivalent ISBNs match all originals, cancellation and intentional new ent
   assert.equal(ui.get('childPriceTotal').textContent,'NT$ 350');
 });
 
-test('both lists show cover, title, publication date, readers and price in the same order', () => {
+test('both lists show cover, title, publication date, readers and price in the same order', async () => {
   const ui = setup({savedRecords: [{...exampleBook,readers:['我','孩子']}]});
+  await ui.ready;
   const row = ui.get('list').children[0];
   const button = row.children[0];
   assert.equal(row.tagName, 'LI');
@@ -387,8 +390,9 @@ test('both lists show cover, title, publication date, readers and price in the s
   assert.equal(ui.get('bookDialog').open, false);
 });
 
-test('missing or failed covers retain a placeholder, and zero prices are displayed', () => {
+test('missing or failed covers retain a placeholder, and zero prices are displayed', async () => {
   const ui = setup({savedRecords: [{...exampleBook, price: '0'}, {...exampleBook, id: 'no-cover', cover: '', price: ''}]});
+  await ui.ready;
   const [first, second] = ui.get('list').children;
   const holder = first.children[0].children[0];
   holder.children[1].onerror();
@@ -530,7 +534,7 @@ test('records missing a cover request an ISBN cover automatically', async () => 
   const ui = setup({savedRecords:[{...exampleBook, cover:''}]});
   await ui.ready;
   const holder = ui.get('list').children[0].children[0].children[0];
-  assert.equal(holder.children[1].src, '/api/cover?isbn=' + exampleBook.isbn);
+  assert.equal(holder.children[1].src, '/api/cover?isbn=' + exampleBook.isbn + '&private=1');
 });
 
 test('bookshelf combines category and reader filters without duplicating shared books', async () => {
@@ -594,8 +598,11 @@ test('bookshelf requires login before opening', async () => {
 });
 
 test('Google sign-in replaces the code form, loads records and supports logout', async () => {
-  const ui = setup({googleAuth:true,requireAccessCode:true,initialRemoteRecords:[exampleBook]});
+  const ui = setup({googleAuth:true,requireAccessCode:true,savedRecords:[exampleBook]});
+  assert.doesNotMatch(contentText(ui.get('list')),/爸爸成為爸爸的一天/);
   await ui.ready;
+  assert.equal(ui.get('downloadLegacy').hidden,true);
+  assert.equal(ui.get('count').textContent,0);
   assert.equal(ui.get('connectForm').hidden,true);
   assert.equal(ui.get('googleLogin').hidden,false);
   assert.equal(ui.context.googleOptions.nonce,'test-nonce');
@@ -606,7 +613,13 @@ test('Google sign-in replaces the code form, loads records and supports logout',
   assert.equal(ui.get('connectionPanel').hidden,true);
   assert.match(contentText(ui.get('list')),/爸爸成為爸爸的一天/);
   assert.equal(ui.get('logout').hidden,false);
+  ui.get('list').children[0].children[0].onclick();
+  ui.get('editBook').onclick();
+  assert.equal(ui.get('cover').src,exampleBook.cover);
   await ui.get('logout').onclick();
+  assert.equal(ui.get('cover').src,undefined);
+  assert.equal(ui.get('bookDetailCover').children.length,0);
+  assert.equal(ui.get('downloadLegacy').hidden,true);
   assert.equal(ui.get('myPriceTotal').textContent,'NT$ 0');
   assert.equal(ui.get('childPriceTotal').textContent,'NT$ 0');
   assert.equal(ui.get('logout').hidden,true);
