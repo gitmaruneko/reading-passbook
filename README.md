@@ -19,7 +19,7 @@
 ### 主要功能
 
 - **多種輸入方式**：鍵盤式掃碼槍、手動輸入（ISBN-10／13），以及手機相機即時辨識 EAN-13 條碼（連續兩次相同讀值才採用，降低誤讀）。
-- **多來源書目查詢**：依序查詢三民網路書店、國家圖書館、Google Books 與 Open Library，逐筆核對 ISBN，區分「查無資料」與「額度用完／連線失敗」。
+- **多來源書目查詢**：雲端依 ISBN 並行查詢三民網路書店、國家圖書館、Google Books 與 Open Library，逐筆核對 ISBN，區分「查無資料」與「額度用完／連線失敗」。
 - **封面處理**：自動補查並快取封面，也可拍照或選圖，在瀏覽器端縮圖後儲存。
 - **資料安全與同步**：多裝置共用同一份紀錄，以版本號避免併發編輯互相覆蓋；刪除標記防止舊資料復活；支援 JSON 完整備份、合併式匯入與 CSV 匯出。
 - **存取控制**：支援存取碼或 Google 登入（驗證 RS256 簽章、nonce 與允許的帳號），工作階段使用 HttpOnly Cookie，金鑰只存在伺服器端。
@@ -76,6 +76,23 @@ Google 登入需要 `GOOGLE_CLIENT_ID` 與 `GOOGLE_ALLOWED_EMAIL` 兩個設定�
 
 本機開發可在未追蹤的 `.dev.vars` 設定測試用 `ACCESS_CODE`，執行 `npm run cloud:migrate:local` 與 `npm run cloud:dev`；本機與正式 D1 分開。
 
+### Google 登入
+
+Google 身分驗證採用 [Google Identity Services](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)，只用登入所需的基本帳號身分，不要求 Gmail 信件、Google Drive 或其他資料存取權。Google 模式不改動原本的閱讀紀錄、D1 資料庫或書籍 ID。
+
+首次啟用步驟：
+
+1. 開啟 [Google Cloud](https://console.cloud.google.com/)，選擇或建立一個「閱讀存摺」專案，再進入 **Google Auth Platform**。
+2. 在 **Branding（品牌）**設定應用程式名稱、支援電子郵件與聯絡電子郵件。在 **Audience（目標對象）**選 External；私人使用可先維持 Testing，並將允許登入的帳號加為 Test user。
+3. 進入 [Clients（用戶端）](https://console.cloud.google.com/auth/clients) → Create client → **Web application（網頁應用程式）**。
+4. 在 **Authorized JavaScript origins（已授權的 JavaScript 來源）**新增 `https://reading-passbook.<你的帳號>.workers.dev`。此處是完整來源，不加路徑。此實作使用 JavaScript 登入回呼，不需要設定 redirect URI，也不需要 Client Secret。
+5. 在專案目錄執行 `npx wrangler secret put GOOGLE_CLIENT_ID`，依提示貼上以 `.apps.googleusercontent.com` 結尾的 Client ID。接著執行 `npx wrangler secret put GOOGLE_ALLOWED_EMAIL`，輸入允許登入的電子郵件。請勿把這兩項設定寫入 `wrangler.jsonc`。
+6. 執行 `npm test`、`python -m unittest -q` 後，再執行 `npm run cloud:deploy`。用無痕視窗測試 Google 登入、紀錄載入與登出，並確認其他帳號會被拒絕。
+
+當 Client ID 與允許帳號兩項設定都有值時，雲端才會切換至 Google 登入；尚未完成設定時維持原本存取碼登入，避免失去既有資料的存取途徑。切換後，舊存取碼與舊 Cookie 都不能再用來登入雲端。Google 模式會在 D1 私有 metadata 自動產生獨立的隨機簽章金鑰，不使用舊存取碼簽發登入狀態。既有 `ACCESS_CODE` 可保留供需要時切回本機／舊版登入，不必在 Google 模式輸入。資料搬移工具的存取碼登入僅適用切換前；啟用 Google 後請登入網頁使用 JSON 匯入。
+
+伺服器驗證 Google 的 RS256 簽章、公鑰輪替、發行者、Client ID、有效期、登入頁面的 nonce，以及已驗證的允許電子郵件；不相信前端自行提供的電子郵件。登入 Cookie 使用 HttpOnly、Secure（HTTPS）與 SameSite=Strict，最長保留 30 天。頁面提供「登出 Google 帳號」；此按鈕只登出閱讀存摺，不會登出手機上其他 Google 服務。本機 `python server.py` 仍使用本機存取碼。
+
 ### 資料搬移與備份
 
 本次部署檢查到電腦 SQLite 有 **0 筆閱讀紀錄、1 張封面快取**，該快取已搬到 D1。手機舊網址的瀏覽器紀錄不會因換網址而自動出現在雲端。
@@ -86,7 +103,9 @@ Google 登入需要 `GOOGLE_CLIENT_ID` 與 `GOOGLE_ALLOWED_EMAIL` 兩個設定�
 - 本機 SQLite 也可先轉成 JSON：`python scripts/migrate_to_cloud.py --export data/library-backup.json`。輸出檔若已存在會拒絕覆寫。
 - D1 另提供 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)；仍建議定期下載完整 JSON，另存到自己的備份位置。
 
-雲端台灣書目優先使用三民網路書店，逐筆核對 ISBN；讀取明確標示的定價，不把折扣價當定價。未取得書目時再查國圖、Google Books 與 Open Library。其他 ISBN 先查 Google Books 與 Open Library，查不到時再以三民網路書店（含外文書）補查。本機 Python 版仍以國圖為優先來源。
+雲端台灣書目同時查詢三民網路書店、國圖、Google Books 與 Open Library，每個來源的整段流程（含轉址、搜尋、詳細頁與內容讀取）最多等待 6 秒。有來源先取得書目時，最多再等 350 毫秒讓較優先的來源補上，以三民、國圖、Google Books、Open Library 的順序選擇當時可用的結果，隨後取消其他連線。逐筆核對 ISBN；三民只讀取明確標示的定價，不把折扣價當定價。其他 ISBN 同時查詢 Google Books、Open Library 與三民網路書店（含外文書），優先採用前兩者。
+
+成功的公開書目會快取 6 小時（Worker 記憶體最多 128 筆，另使用 Cloudflare 邊緣快取），相同 ISBN 的並行查詢共用一次工作；ISBN-10 與對應 ISBN-13 共用快取。查無資料或連線失敗不會快取，以便下次重試。快取不包含私人閱讀紀錄、筆記或使用者修改的資料。畫面區分逾時、HTTP 錯誤、額度與資料格式異常；瀏覽器整體等候最多 15 秒，仍可手動填寫。連續掃描時取消前一次查詢，避免較早結果蓋掉新書目。本機 Python 版仍以國圖為優先來源，沿用原本的依序查詢流程。
 
 ## 電腦啟動
 
@@ -187,9 +206,13 @@ python server.py --ngrok --ngrok-domain "你的帳號配發的網域.ngrok-free.
 
 ## 紀錄
 
+首頁「近期閱讀」顯示書籍封面、書名、閱讀者、來源與價格。「我的書冊」可依書籍類型（繪本、其他書籍、未分類）和閱讀者組合篩選。若同時勾選「我」與「孩子」，清單會列出任一人讀過的書，共讀紀錄只顯示一次。
+
+舊紀錄缺少分類或閱讀者時，詳情會顯示「未分類」或「未指定」。編輯後，兩位閱讀者的分類會分別存入 SQLite 或 D1，並隨備份及 CSV 匯出保留。既有資料庫不需重建。
+
 新增或編輯書籍時，可勾選「圖書館」標記這筆紀錄。勾選狀態會隨紀錄儲存，可在詳細資料查看與重新編輯；舊紀錄預設未勾選。CSV 匯出也會包含 `library` 欄位，以「是／否」表示。
 
-閱讀紀錄採精簡條列式：左側封面縮圖，右側書名與價格；沒有封面或圖片載入失敗時顯示預設圖示。點選任一筆才會開啟詳細資料，查看作者、出版社、ISBN、出版日期、閱讀狀態與筆記，並可從詳細畫面編輯或刪除。支援匯出 CSV，但正常儲存不依賴 CSV。
+點選書籍可查看作者、出版社、ISBN、出版日期、分類與筆記，並可編輯或刪除該筆紀錄。支援匯出 CSV，但正常儲存不依賴 CSV。
 
 ### 儲存、備份與升級
 
