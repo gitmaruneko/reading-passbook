@@ -61,7 +61,11 @@ npm run cloud:deploy
 
 目前已完成登入、部署及資料庫初始化。日後只改網頁時執行最後一行即可。請保留 `wrangler.jsonc` 的 D1 database_id；不要為一般網站更新重建或刪除資料庫。新增結構變更時，先加入新的 SQL migration 再套用，不要修改已套用的歷史 migration。
 
-雲端存取碼保存在 Worker secret `ACCESS_CODE`，不會放進公開的網頁檔案。如需更換，使用 `npx wrangler secret put ACCESS_CODE` 在終端機輸入至少 24 字元的新碼；換碼後所有裝置需要重新連接。本機開發可在未追蹤的 `.dev.vars` 設定測試用 `ACCESS_CODE`，執行 `npm run cloud:migrate:local` 與 `npm run cloud:dev`；本機與正式 D1 分開。
+雲端存取碼保存在 Worker secret `ACCESS_CODE`，不會放進公開的網頁檔案。如需更換，使用 `npx wrangler secret put ACCESS_CODE` 在終端機輸入至少 24 字元的新碼；換碼後所有裝置需要重新連接。
+
+Google 登入需要 `GOOGLE_CLIENT_ID` 與 `GOOGLE_ALLOWED_EMAIL` 兩個設定，請用 `npx wrangler secret put` 設為 Worker secret。`wrangler deploy` 會以 `wrangler.jsonc` 取代 Dashboard 上設定的一般文字變數，若只設成一般變數，部署後網站會退回存取碼模式。
+
+本機開發可在未追蹤的 `.dev.vars` 設定測試用 `ACCESS_CODE`，執行 `npm run cloud:migrate:local` 與 `npm run cloud:dev`；本機與正式 D1 分開。
 
 ### 資料搬移與備份
 
