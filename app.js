@@ -1,15 +1,54 @@
 const $ = id => document.getElementById(id);
-const fields = ['title','authors','publisher','date','price','currency','reading','notes'];
+const csvFields = ['title','authors','publisher','date','price','currency','reading','category','notes'];
+const fields = csvFields.filter(key => key !== 'reading');
+const shelfFilters = {category:'all',readers:[]};
+const categoryButtons = {categoryAll:'all',categoryPicture:'繪本',categoryOther:'其他書籍',categoryNone:''};
 const storageKey = 'reading-passbook-v1';
 let records = [];
 try { records = JSON.parse(localStorage.getItem(storageKey) || '[]'); if (!Array.isArray(records)) records = []; } catch {}
 const legacyRecords = records.slice();
 let databaseConnected = false, editingRevision = null, activeSource = '', activeSourceUrl = '', editorRun = 0, coverLoading = false;
+let authProvider = 'code', googleLoading = false, googleScript = null;
 let activeIsbn = '', editingId = null, coverUrl = '', stream = null, scanning = false, reader = null, controls = null;
 let cameraRun = 0, zxingLoading = null, scanTimer = null;
+let lookupRun = 0, lookupController = null;
 let scanCandidate = '', scanCount = 0, scanFirstSeen = 0, scanLastSeen = 0;
 const scanMatchesRequired = 2, scanMinDuration = 80, scanMaxGap = 2000;
 function status(message) { $('status').textContent = message; }
+function setEntryOpen(open) {
+  $('entryPanel').hidden = !open;
+  $('addBook').setAttribute('aria-expanded', String(open));
+  $('addBook').textContent = open ? '收合表單' : '新增書籍';
+  if (!open) stopCamera();
+}
+$('addBook').onclick = () => {
+  setEntryOpen($('entryPanel').hidden);
+  if (!$('entryPanel').hidden) $('isbn').focus();
+};
+$('home').onclick = showJournal;
+const toolsMenu = $('tools');
+window.addEventListener('click', event => {
+  if (toolsMenu.open && (!toolsMenu.contains(event.target) || event.target.closest('button'))) {
+    toolsMenu.open = false;
+  }
+});
+toolsMenu.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && toolsMenu.open) {
+    toolsMenu.open = false;
+    toolsMenu.querySelector('summary').focus();
+  }
+});
+function collectionStatus(message) {
+  $($('journalView').hidden ? 'shelfStatus' : 'status').textContent = message;
+}
+function connectionStatus(message) {
+  if ($('journalView').hidden) {
+    $('shelfStatus').textContent = message;
+    return;
+  }
+  $('connectionStatus').textContent = message;
+  $('connectionStatus').hidden = !message;
+}
 async function api(path, options = {}, raw = false) {
   const response = await fetch(path, {...options, credentials:'same-origin', headers:{
     'ngrok-skip-browser-warning':'1', ...(options.body ? {'Content-Type':'application/json'} : {}), ...options.headers,
@@ -19,8 +58,9 @@ async function api(path, options = {}, raw = false) {
     try { message = (await response.json()).error || message; } catch {}
     const error = new Error(message); error.status = response.status;
     if (response.status === 401) {
+      showJournal();
       databaseConnected = false; $('connectionPanel').hidden = false; $('saveBook').disabled = true;
-      $('connectionStatus').textContent = '尚未連接資料庫';
+      connectionStatus('尚未連接資料庫');
     }
     throw error;
   }
@@ -47,13 +87,15 @@ async function loadLibrary() {
     records = data.records;
     databaseConnected = true;
     $('connectionPanel').hidden = true; $('saveBook').disabled = coverLoading;
-    $('connectionStatus').textContent = `已連接${storageName}，紀錄會隨網站更新保留`;
+    connectionStatus('');
+    $('logout').hidden = authProvider !== 'google';
     $('storageLocation').textContent = '閱讀存摺 · 資料儲存在' + storageName;
     render();
     return true;
   } catch (error) {
     if (!databaseConnected) $('connectionPanel').hidden = false;
-    $('connectionStatus').textContent = error.status === 401 ? '請輸入存取碼，連接資料庫' : error.message;
+    connectionStatus(error.status === 401 ? (authProvider === 'google' ? '請使用 Google 登入閱讀存摺' : '請輸入存取碼，連接資料庫') : error.message);
+    if (authProvider === 'google' && error.status === 401) await startGoogleLogin();
     return false;
   } finally { $('refreshRecords').disabled = false; }
 }
@@ -63,9 +105,74 @@ $('connectForm').addEventListener('submit', async event => {
     await api('/api/login', {method:'POST', body:JSON.stringify({code:$('accessCode').value.trim()})});
     $('accessCode').value = '';
     await loadLibrary();
-  } catch (error) { $('connectionStatus').textContent = error.message; }
+  } catch (error) { connectionStatus(error.message); }
   finally { $('connectButton').disabled = false; }
 });
+async function loadGoogleScript() {
+  if (window.google?.accounts?.id) return;
+  if (!googleScript) {
+    googleScript = new Promise((resolve,reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client'; script.async = true; script.defer = true;
+      const timer = setTimeout(() => { script.remove(); reject(new Error('Google 登入載入逾時，請確認網路後重試。')); },15000);
+      script.onload = () => { clearTimeout(timer); resolve(); };
+      script.onerror = () => { clearTimeout(timer); script.remove(); reject(new Error('無法載入 Google 登入，請確認網路或瀏覽器的封鎖設定。')); };
+      document.head.append(script);
+    }).catch(error => { googleScript = null; throw error; });
+  }
+  await googleScript;
+}
+async function startGoogleLogin() {
+  if (googleLoading) return;
+  googleLoading = true; $('retryGoogle').disabled = true;
+  try {
+    $('googleButton').replaceChildren();
+    const challenge = await api('/api/auth/google/challenge');
+    await loadGoogleScript();
+    if (!window.google?.accounts?.id) throw new Error('Google 登入載入失敗，請重試。');
+    window.google.accounts.id.initialize({client_id:challenge.client_id,nonce:challenge.nonce,auto_select:false,
+      callback:async response => {
+        connectionStatus('正在確認 Google 登入…');
+        try {
+          await api('/api/login/google',{method:'POST',body:JSON.stringify({credential:response.credential})});
+          await loadLibrary();
+        } catch (error) {
+          connectionStatus(error.message);
+          // A fresh nonce also lets the user switch accounts after a rejection.
+          await startGoogleLogin();
+        }
+      }});
+    window.google.accounts.id.renderButton($('googleButton'),{type:'standard',theme:'outline',size:'large',text:'signin_with',locale:'zh_TW'});
+  } catch (error) { connectionStatus(error.message); }
+  finally { googleLoading = false; $('retryGoogle').disabled = false; }
+}
+$('retryGoogle').onclick = startGoogleLogin;
+$('logout').onclick = async () => {
+  try {
+    await api('/api/logout',{method:'POST',body:'{}'});
+    window.google?.accounts?.id?.disableAutoSelect();
+    databaseConnected = false; records = []; render(); stopCamera(); showJournal();
+    $('bookDialog').close(); $('editor').hidden = true; $('logout').hidden = true;
+    $('saveBook').disabled = true; $('connectionPanel').hidden = false;
+    connectionStatus('已登出');
+    await startGoogleLogin();
+  } catch (error) { connectionStatus(error.message); }
+};
+async function initializeLibrary() {
+  try {
+    const config = await api('/api/auth/config');
+    if (!['google','code'].includes(config.provider)) throw new Error('無法讀取登入設定，請重新整理後再試。');
+    authProvider = config.provider;
+    $('connectForm').hidden = authProvider === 'google';
+    $('googleLogin').hidden = authProvider !== 'google';
+    $('connectionHint').textContent = authProvider === 'google' ? '使用你的 Google 帳號登入，不需記住存取碼。' : '輸入存取碼即可開啟你的閱讀紀錄。';
+    return await loadLibrary();
+  } catch (error) {
+    $('connectionPanel').hidden = false; $('connectForm').hidden = true;
+    connectionStatus(error.message + ' 請重新整理後再試。');
+    return false;
+  }
+}
 $('refreshRecords').onclick = loadLibrary;
 $('downloadLegacy').hidden = !legacyRecords.length;
 function downloadJson(value, filename) {
@@ -75,7 +182,7 @@ function downloadJson(value, filename) {
 }
 $('downloadLegacy').onclick = () => downloadJson({format:'reading-passbook-v2', records:legacyRecords, covers:[]}, 'reading-passbook-phone.json');
 $('importBackup').onclick = () => {
-  if (!databaseConnected) { status('請先連接資料庫，再匯入備份。'); return; }
+  if (!databaseConnected) { collectionStatus('請先連接資料庫，再匯入備份。'); return; }
   $('backupFile').click();
 };
 $('backupFile').addEventListener('change', async () => {
@@ -85,7 +192,7 @@ $('backupFile').addEventListener('change', async () => {
     if (file.size > 64 * 1024 * 1024) throw new Error('備份檔太大，請使用電腦上的資料搬移工具。');
     const data = JSON.parse(await file.text());
     if (data.format !== 'reading-passbook-v2' || !Array.isArray(data.records)) throw new Error('請選擇閱讀存摺的 JSON 完整備份。');
-    status('正在匯入備份，請勿關閉頁面…');
+    collectionStatus('正在匯入備份，請勿關閉頁面…');
     for (let i = 0; i < (data.deleted_records || []).length; i += 20) {
       await api('/api/tombstones/import', {method:'POST',body:JSON.stringify({deleted_records:data.deleted_records.slice(i,i + 20)})});
     }
@@ -95,8 +202,8 @@ $('backupFile').addEventListener('change', async () => {
     for (let i = 0; i < (data.covers || []).length; i += 5) {
       await api('/api/covers/import', {method:'POST',body:JSON.stringify({covers:data.covers.slice(i,i + 5)})});
     }
-    await loadLibrary(); status('備份已匯入，原有紀錄不會被覆寫。');
-  } catch (error) { status('匯入未完成：' + error.message + '。原始備份未變更，可重試且不會重複新增。'); }
+    if (await loadLibrary()) collectionStatus('備份已匯入，原有紀錄不會被覆寫。');
+  } catch (error) { collectionStatus('匯入未完成：' + error.message + '。原始備份未變更，可重試且不會重複新增。'); }
   finally { $('importBackup').disabled = false; $('backupFile').value = ''; }
 });
 function coverEndpoint(isbn) { return '/api/cover?isbn=' + encodeURIComponent(isbn); }
@@ -152,8 +259,15 @@ function validIsbn(s) {
 function fill(book) {
   editorRun++;
   activeIsbn = book.isbn;
-  fields.forEach(k => { $(k).value = book[k] ?? (k === 'reading' ? '待閱讀' : k === 'currency' ? 'TWD' : ''); });
+  fields.forEach(k => { $(k).value = book[k] ?? ''; });
+  const currency = currencyCode(book.currency);
+  if ($('currency').options && !Array.from($('currency').options).some(option => option.value === currency)) {
+    $('currency').add(new Option(currency, currency));
+  }
+  $('currency').value = currency;
   $('library').checked = book.library === true;
+  $('readerMe').checked = (book.readers || []).includes('我');
+  $('readerChild').checked = (book.readers || []).includes('孩子');
   coverUrl = book.cover || coverEndpoint(book.isbn);
   activeSource = book.source || ''; activeSourceUrl = book.source_url || '';
   previewCover();
@@ -163,33 +277,89 @@ function fill(book) {
     link.href = book.source_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
     link.textContent = book.source; $('source').replaceChildren(link);
   }
+  $('entryTitle').textContent = editingId ? '編輯紀錄' : '新增書籍';
   $('editor').hidden = false;
 }
+function isbnKey(value) {
+  const isbn = normalize(String(value || ''));
+  // ISBN-10 and its 978 equivalent share the same nine publication digits.
+  if (!validIsbn(isbn)) return '';
+  if (isbn.length === 10) return '978' + isbn.slice(0,9);
+  return isbn.startsWith('978') ? isbn.slice(0,12) : isbn;
+}
+function showDuplicates(isbn,matches) {
+  const dialog = $('duplicateDialog');
+  const list = $('duplicateList');
+  list.replaceChildren();
+  for (const book of matches) {
+    const row = document.createElement('li');
+    const title = document.createElement('strong');
+    title.textContent = book.title;
+    const detail = document.createElement('p');
+    detail.className = 'muted';
+    detail.textContent = `閱讀者：${(book.readers || []).join('、') || '未指定'}`;
+    const view = document.createElement('button');
+    view.type = 'button';
+    view.textContent = '查看原有紀錄';
+    view.onclick = () => { dialog.close(); openBook(book.id); };
+    row.append(title,detail,view);
+    list.append(row);
+  }
+  $('duplicateIsbn').textContent = `ISBN ${isbn} · 已有 ${matches.length} 筆紀錄`;
+  $('addDuplicate').onclick = () => {
+    dialog.close();
+    const {title,authors,publisher,date,price,currency,cover,source,source_url,category} = matches[0];
+    fill({isbn,title,authors,publisher,date,price,currency,cover,source,source_url,category});
+    status('已帶入書目，請選擇閱讀者並確認資料。儲存後會新增一筆紀錄。');
+  };
+  status('');
+  dialog.showModal();
+}
+$('cancelDuplicate').onclick = () => { $('duplicateDialog').close(); $('isbn').focus(); };
 async function lookup(raw) {
   const isbn = normalize(raw);
   $('isbn').value = isbn;
   if (!validIsbn(isbn)) { status('ISBN 格式或檢查碼不正確，請重新掃描。'); return; }
+  const run = ++lookupRun;
+  lookupController?.abort();
   stopCamera();
   $('scanConfirm').hidden = true;
   editingId = null;
+  $('entryTitle').textContent = '新增書籍';
   editingRevision = null;
   $('editor').hidden = true;
+  if (!databaseConnected) {
+    status('正在核對書庫…');
+    await libraryReady;
+    if (run !== lookupRun) return;
+  }
+  const key = isbnKey(isbn);
+  const matches = records.filter(book => isbnKey(book.isbn) === key);
+  if (matches.length) return showDuplicates(isbn,matches);
+  const controller = lookupController = new AbortController();
+  const timeout = setTimeout(() => controller.abort(),15000);
   status('正在查詢書籍資料…');
   try {
     const response = await fetch('/api/book?isbn=' + encodeURIComponent(isbn), {
       headers: {'ngrok-skip-browser-warning': '1'},
+      signal:controller.signal,
     });
     if (!response.ok) throw Error();
     const book = await response.json();
+    if (run !== lookupRun) return;
     fill(book);
     if (book.title) status('查詢完成，請確認資料後儲存。');
     else if (book.lookup_status === 'incomplete') {
-      const failures = (book.warnings || []).map(w => w.source + (w.reason === 'quota' ? '查詢額度已用完（429）' : w.code ? `回傳錯誤（${w.code}）` : w.reason === 'response' ? '資料格式異常' : '暫時無法連線')).join('；');
+      const failures = (book.warnings || []).map(w => w.source + (w.reason === 'quota' ? '查詢額度已用完（429）' : w.code ? `回傳錯誤（${w.code}）` : w.reason === 'timeout' ? '連線逾時' : w.reason === 'response' ? '資料格式異常' : '暫時無法連線')).join('；');
       status(`書目查詢未完成：${failures}。其他來源未找到這筆 ISBN，可稍後重試或先手動填寫。`);
     } else status(`目前書目來源未收錄 ISBN ${isbn}，請手動填寫書名等資料後儲存。`);
   } catch {
+    if (run !== lookupRun) return;
     fill({isbn});
-    status('查詢失敗，仍可手動填寫並儲存。');
+    status(controller.signal.aborted ? '查詢逾時，可重新查詢或先手動填寫並儲存。' : '查詢失敗，仍可手動填寫並儲存。');
+  } finally {
+    clearTimeout(timeout);
+    if (run === lookupRun) lookupController = null;
   }
 }
 $('lookup').addEventListener('submit', e => { e.preventDefault(); lookup($('isbn').value); });
@@ -197,10 +367,11 @@ $('editor').addEventListener('submit', async e => {
   e.preventDefault();
   if (!databaseConnected) { $('connectionPanel').hidden = false; status('請先連接資料庫，再儲存這筆紀錄。'); return; }
   if (coverLoading) return;
-  const book = {isbn: activeIsbn, cover: coverUrl, source: activeSource, source_url: activeSourceUrl};
+  const book = {isbn: activeIsbn, reading:'已讀完', cover: coverUrl, source: activeSource, source_url: activeSourceUrl};
   if (editingId) { book.id = editingId; book.revision = editingRevision; }
   fields.forEach(k => book[k] = $(k).value.trim());
   book.library = $('library').checked === true;
+  book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
   $('saveBook').disabled = true;
   try {
     const data = await api(editingId ? '/api/records/' + encodeURIComponent(editingId) : '/api/records', {
@@ -209,27 +380,115 @@ $('editor').addEventListener('submit', async e => {
     if (editingId) records = records.map(r => r.id === editingId ? data.record : r);
     else records.unshift(data.record);
     $('editor').hidden = true; $('isbn').value = ''; editingId = null; editingRevision = null;
+    $('entryTitle').textContent = '新增書籍';
     status('已儲存至資料庫。'); render(); $('isbn').focus();
   } catch (error) { status('尚未儲存：' + error.message); }
   finally { $('saveBook').disabled = !databaseConnected; }
 });
-function render() {
-  $('count').textContent = records.length;
-  const list = $('list'); list.replaceChildren();
-  if (!records.length) { const p = document.createElement('li'); p.className = 'empty'; p.textContent = '還沒有書籍。掃描第一本書開始記錄吧。'; list.append(p); }
-  records.forEach(book => {
+function bookRow(book, journal = false) {
     const row = document.createElement('li'); row.className = 'book';
     const button = document.createElement('button'); button.type = 'button'; button.className = 'book-row';
-    button.setAttribute('aria-label', `查看 ${book.title || '未命名書籍'} 詳細資料`);
-    const summary = document.createElement('span'); summary.className = 'book-summary';
     const title = document.createElement('span'); title.className = 'book-title'; title.textContent = book.title || '未命名書籍';
+    title.title = title.textContent;
+    const date = document.createElement('span'); date.className = 'book-date'; date.textContent = book.date || '未填寫';
+    date.title = '出版日：' + date.textContent;
+    const readers = document.createElement('span'); readers.className = 'book-readers'; readers.textContent = (book.readers || []).join('、') || '未指定';
+    readers.title = '閱讀者：' + readers.textContent;
     const price = document.createElement('span'); price.className = 'book-price'; price.textContent = priceLabel(book);
-    const arrow = document.createElement('span'); arrow.className = 'book-arrow'; arrow.textContent = '›'; arrow.setAttribute('aria-hidden', 'true');
-    summary.append(title, price); button.append(thumbnail(book), summary, arrow);
+    price.title = price.textContent;
+    button.setAttribute('aria-label', `查看 ${title.textContent} 詳細資料，出版日 ${date.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
+    button.append(thumbnail(book),title,date,readers,price);
+    if (journal) {
+      if (!book.readers?.length) readers.hidden = true;
+      const origin = document.createElement('span');
+      origin.className = 'book-origin';
+      origin.textContent = book.library ? '圖書館' : book.source || '手動填寫資料';
+      origin.title = origin.textContent;
+      button.append(origin);
+      button.setAttribute('aria-label', `查看 ${title.textContent} 詳細資料，來源 ${origin.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
+    }
     button.onclick = () => openBook(book.id);
-    row.append(button); list.append(row);
-  });
+    row.append(button); return row;
 }
+function render() {
+  $('count').textContent = records.length;
+  renderPriceTotals();
+  const list = $('list'); list.replaceChildren();
+  if (!records.length) { const p = document.createElement('li'); p.className = 'empty'; p.textContent = '還沒有書籍。掃描第一本書開始記錄吧。'; list.append(p); }
+  records.forEach(book => list.append(bookRow(book, true)));
+  renderShelf();
+}
+function currencyCode(value) {
+  const code = String(value || '').trim().toUpperCase();
+  if (['RMB','人民幣','人民币'].includes(code)) return 'CNY';
+  return code || 'TWD';
+}
+const twdRates = new Map([['TWD',1],['USD',32],['CNY',5],['JPY',0.25],['HKD',5]]);
+function renderPriceTotals() {
+  const totals = {'全部':0,'我':0,'孩子':0};
+  const missingRates = new Set();
+  for (const book of records) {
+    if (book.price == null || String(book.price).trim() === '') continue;
+    const amount = Number(book.price);
+    if (!Number.isFinite(amount) || amount < 0) continue;
+    const currency = currencyCode(book.currency);
+    const rate = twdRates.get(currency);
+    if (!rate) { missingRates.add(currency); continue; }
+    // JPY may yield quarter cents. Round up to whole TWD only after summing.
+    const cents = Math.round((amount + Number.EPSILON) * 100) * rate;
+    totals['全部'] += cents;
+    for (const reader of ['我','孩子']) {
+      if (book.readers?.includes(reader)) totals[reader] += cents;
+    }
+  }
+  for (const [reader,ids] of [['全部',['priceTotal']],['我',['myPriceTotal','shelfMyPriceTotal']],['孩子',['childPriceTotal','shelfChildPriceTotal']]]) {
+    const label = 'NT$ ' + Math.ceil(totals[reader] / 100).toLocaleString('zh-TW');
+    ids.forEach(id => { $(id).textContent = label; });
+  }
+  for (const id of ['rateNote','shelfRateNote']) {
+    $(id).hidden = !missingRates.size;
+    $(id).textContent = missingRates.size ? `${[...missingRates].join('、')} 尚未設定匯率，未計入資產。` : '';
+  }
+}
+function renderShelf() {
+  const selected = records.filter(book =>
+    (shelfFilters.category === 'all' || (book.category || '') === shelfFilters.category) &&
+    (!shelfFilters.readers.length || shelfFilters.readers.some(reader => (book.readers || []).includes(reader)))
+  );
+  Object.entries(categoryButtons).forEach(([id,value]) => $(id).setAttribute('aria-pressed',String(shelfFilters.category === value)));
+  $('shelfCount').textContent = `顯示 ${selected.length} 本 · 全部 ${records.length} 本`;
+  const list = $('shelfList'); list.replaceChildren();
+  if (!selected.length) {
+    const empty = document.createElement('li'); empty.className = 'empty';
+    empty.textContent = records.length ? '沒有符合條件的書籍，試試其他選項或清除篩選。' : '書冊還是空的，先新增一本書吧。';
+    list.append(empty);
+  }
+  selected.forEach(book => list.append(bookRow(book)));
+}
+function showJournal() {
+  $('journalView').hidden = false; $('bookshelfView').hidden = true;
+  $('openBookshelf').setAttribute('aria-expanded','false');
+}
+$('openBookshelf').onclick = () => {
+  if ($('journalView').hidden) { showJournal(); return; }
+  if (!databaseConnected) {
+    showJournal(); $('connectionPanel').hidden = false;
+    connectionStatus('請先登入，再開啟我的書冊。');
+    $('connectionPanel').scrollIntoView({behavior:'smooth'}); return;
+  }
+  stopCamera(); renderShelf(); $('shelfStatus').textContent = '';
+  $('journalView').hidden = true; $('bookshelfView').hidden = false;
+  $('openBookshelf').setAttribute('aria-expanded','true');
+};
+Object.entries(categoryButtons).forEach(([id,value]) => { $(id).onclick = () => { shelfFilters.category = value; renderShelf(); }; });
+function filterReaders() {
+  shelfFilters.readers = [$('filterMe').checked ? '我' : '',$('filterChild').checked ? '孩子' : ''].filter(Boolean); renderShelf();
+}
+$('filterMe').addEventListener('change',filterReaders); $('filterChild').addEventListener('change',filterReaders);
+$('clearShelfFilters').onclick = () => {
+  shelfFilters.category = 'all'; shelfFilters.readers = [];
+  $('filterMe').checked = false; $('filterChild').checked = false; renderShelf();
+};
 function priceLabel(book) {
   if (book.price === '' || book.price == null) return '價格未填';
   const amount = Number(book.price);
@@ -238,9 +497,10 @@ function priceLabel(book) {
 }
 function thumbnail(book) {
   const holder = document.createElement('span'); holder.className = 'book-thumb'; holder.setAttribute('aria-hidden', 'true');
-  const fallback = document.createElement('span'); fallback.className = 'cover-placeholder'; fallback.textContent = '▤'; holder.append(fallback);
+  const fallback = document.createElement('span'); fallback.className = 'cover-placeholder'; fallback.textContent = book.title || '閱讀存摺'; holder.append(fallback);
   if (book.isbn) {
     const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
+    img.onload = () => { fallback.hidden = true; };
     setCoverImage(img, book.cover, book.isbn, () => img.remove()); holder.append(img);
   }
   return holder;
@@ -253,14 +513,20 @@ function openBook(id) {
   const details = $('bookDetailFields'); details.replaceChildren();
   [['作者', book.authors], ['出版社', book.publisher], ['出版日期', book.date], ['ISBN', book.isbn],
     ['價格', priceLabel(book)], ['圖書館', book.library === true ? '是' : '否'],
-    ['閱讀狀態', book.reading], ['筆記', book.notes]].forEach(([label, value]) => {
+    ['筆記', book.notes]].forEach(([label, value]) => {
     const term = document.createElement('dt'); term.textContent = label;
     const content = document.createElement('dd'); content.textContent = value || '未填寫'; details.append(term, content);
   });
+  [['分類',book.category || '未分類'],['閱讀者',(book.readers || []).join('、') || '未指定']].forEach(([label,value]) => {
+    const term = document.createElement('dt'); term.textContent = label;
+    const content = document.createElement('dd'); content.textContent = value; details.append(term,content);
+  });
   $('editBook').onclick = () => {
     if (!databaseConnected) { status('請先連接資料庫再編輯。'); return; }
-    $('bookDialog').close(); stopCamera(); $('scanConfirm').hidden = true;
+    $('bookDialog').close(); stopCamera(); showJournal(); $('scanConfirm').hidden = true;
     editingId = book.id; editingRevision = book.revision; fill(book); $('source').textContent = '編輯 ISBN ' + book.isbn;
+    setEntryOpen(true);
+    $('title').focus();
     $('editor').scrollIntoView({behavior:'smooth'});
   };
   $('deleteBook').onclick = async () => {
@@ -270,7 +536,7 @@ function openBook(id) {
     try {
       await api('/api/records/' + encodeURIComponent(book.id), {method:'DELETE', body:JSON.stringify({revision:book.revision})});
       records = records.filter(item => item.id !== book.id);
-      $('bookDialog').close(); render(); status('已從資料庫刪除閱讀紀錄。');
+      $('bookDialog').close(); render(); collectionStatus('已從資料庫刪除閱讀紀錄。');
     } catch (error) { $('detailStatus').textContent = error.message; }
     finally { $('deleteBook').disabled = false; }
   };
@@ -285,12 +551,12 @@ $('backup').onclick = async () => {
     const a = document.createElement('a'); a.href = url;
     a.download = (response.headers.get('Content-Disposition') || '').includes('.json') ? 'reading-passbook.json' : 'reading-passbook.sqlite3'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch (error) { $('connectionStatus').textContent = error.message; }
+  } catch (error) { connectionStatus(error.message); }
 };
 $('export').onclick = () => {
-  const keys = ['isbn', ...fields, 'library'];
+  const keys = ['isbn', ...csvFields, 'readers', 'library'];
   const quote = v => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
-  const csv = '\ufeff' + [keys.join(','), ...records.map(r => keys.map(k => quote(k === 'library' ? (r.library === true ? '是' : '否') : r[k])).join(','))].join('\r\n');
+  const csv = '\ufeff' + [keys.join(','), ...records.map(r => keys.map(k => quote(k === 'library' ? (r.library === true ? '是' : '否') : k === 'readers' ? (r.readers || []).join('、') : r[k])).join(','))].join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
   const a = document.createElement('a'); a.href = url; a.download = 'reading-passbook.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -419,4 +685,4 @@ $('stop').onclick = stopCamera;
 window.addEventListener('pagehide', stopCamera);
 render();
 $('saveBook').disabled = true;
-var libraryReady = loadLibrary();
+var libraryReady = initializeLibrary();

@@ -4,7 +4,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const app = fs.readFileSync(__dirname + '/app.js', 'utf8');
 
-function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], initialRemoteRecords = savedRecords, requireAccessCode = false} = {}) {
+function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], initialRemoteRecords = savedRecords, requireAccessCode = false, googleAuth = false, googleScriptMissing = false} = {}) {
   const elements = new Map();
   const counts = {trackStops: 0, scannerStops: 0, mediaCalls: 0, fetchCalls: 0};
   const stream = {getTracks: () => [{stop() { counts.trackStops++; }}]};
@@ -38,12 +38,15 @@ function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], 
     createElement: element,
     head: {append(script) { script.onerror(); }},
   };
-  const context = vm.createContext({document, isSecureContext: true,
+  const context = vm.createContext({document, isSecureContext: true, AbortController,
     localStorage: {getItem(key) { return storage.get(key); }, setItem(key, value) { storage.set(key, value); }},
     navigator: {mediaDevices: {getUserMedia: getUserMedia || (async () => {
       counts.mediaCalls++; if (error) throw error; return stream;
     })}},
-    window: {addEventListener() {}},
+    window: {addEventListener() {},google:googleScriptMissing ? undefined : {accounts:{id:{
+      initialize(options) { context.googleOptions = options; },
+      renderButton() {}, disableAutoSelect() {},
+    }}}},
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, {fn, ms}); return id; },
     clearTimeout(id) { timers.delete(id); },
     confirm: () => true,
@@ -51,6 +54,13 @@ function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], 
     console: {error() {}},
     fetch: async (url, options = {}) => {
       const reply = (value, status = 200) => ({ok: status < 400, status, json: async () => value});
+      if (url === '/api/auth/config') return reply({provider:googleAuth ? 'google' : 'code'});
+      if (url === '/api/auth/google/challenge') return reply({client_id:'test.apps.googleusercontent.com',nonce:'test-nonce'});
+      if (url === '/api/login/google') {
+        authorized = JSON.parse(options.body).credential === 'valid-google-token';
+        return reply(authorized ? {ok:true} : {error:'這個 Google 帳號沒有權限'},authorized ? 200 : 403);
+      }
+      if (url === '/api/logout') { authorized = false; return reply({ok:true}); }
       if (url.startsWith('/api/book?')) {
         counts.fetchCalls++;
         return reply({isbn: url.split('isbn=')[1], title: 'Test book'});
@@ -257,6 +267,43 @@ test('API quota failures are shown separately from a missing book', async () => 
   assert.equal(ui.get('editor').hidden, false);
 });
 
+test('a newer scan aborts the previous request and ignores its late response', async () => {
+  const ui = setup();
+  await ui.ready;
+  const requests = [];
+  ui.context.fetch = (url,options) => new Promise(resolve => requests.push({url,options,resolve}));
+  const first = vm.runInContext("lookup('9789862342503')",ui.context);
+  const second = vm.runInContext("lookup('9789862942086')",ui.context);
+  assert.equal(requests[0].options.signal.aborted,true);
+  requests[1].resolve({ok:true,json:async () => ({isbn:'9789862942086',title:'新掃描的書'})});
+  await second;
+  requests[0].resolve({ok:true,json:async () => ({isbn:'9789862342503',title:'舊查詢'})});
+  await first;
+  assert.equal(ui.get('title').value,'新掃描的書');
+});
+
+test('a stalled lookup times out and still permits manual entry', async () => {
+  const ui = setup();
+  await ui.ready;
+  ui.context.fetch = (url,{signal}) => new Promise((resolve,reject) => signal.addEventListener('abort',() => reject(new Error('aborted'))));
+  const pending = vm.runInContext("lookup('9789862342503')",ui.context);
+  ui.fireTimeout(15000);
+  await pending;
+  assert.match(ui.get('status').textContent,/查詢逾時/);
+  assert.equal(ui.get('editor').hidden,false);
+});
+
+test('source timeouts and parser failures have specific messages', async () => {
+  const ui = setup();
+  await ui.ready;
+  ui.context.fetch = async () => ({ok:true,json:async () => ({isbn:'9789862342503',lookup_status:'incomplete',
+    warnings:[{source:'國家圖書館',reason:'timeout'},{source:'三民網路書店',reason:'response'}]})});
+  await vm.runInContext("lookup('9789862342503')",ui.context);
+  assert.match(ui.get('status').textContent,/國家圖書館連線逾時/);
+  assert.match(ui.get('status').textContent,/三民網路書店資料格式異常/);
+  assert.doesNotMatch(ui.get('status').textContent,/暫時無法連線/);
+});
+
 test('the vendored reader can restrict decoding to EAN-13', () => {
   const zxing = require('./vendor.js');
   const reader = new zxing.BrowserMultiFormatReader(new Map());
@@ -270,8 +317,52 @@ const exampleBook = {id: 'book-1', isbn: '9789862942086', title: '爸爸成為�
   reading: '待閱讀', notes: '詳細筆記只在點開後顯示', cover: 'https://example.com/cover.jpg'};
 const contentText = element => element.textContent + element.children.map(contentText).join('');
 
-test('book rows show a left thumbnail, title and price while keeping details behind a click', () => {
-  const ui = setup({savedRecords: [exampleBook]});
+test('camera detects an existing book and opens the correct original without querying a catalogue', async () => {
+  const ui = setup({initialRemoteRecords:[{...exampleBook,readers:['孩子'],reading:'已讀完'}]});
+  await ui.ready;
+  await ui.get('camera').onclick();
+  ui.scan(exampleBook.isbn); ui.scan(exampleBook.isbn);
+  assert.equal(ui.get('duplicateDialog').open,true);
+  assert.equal(ui.counts.fetchCalls,0);
+  assert.equal(ui.counts.trackStops,1);
+  const row = ui.get('duplicateList').children[0];
+  assert.match(contentText(row),/爸爸成為爸爸的一天.*孩子/);
+  row.children[2].onclick();
+  assert.equal(ui.get('bookDialog').open,true);
+  assert.equal(ui.get('bookDetailTitle').textContent,exampleBook.title);
+  assert.equal(ui.storedRecords().length,1);
+});
+
+test('equivalent ISBNs match all originals, cancellation and intentional new entries preserve reading history', async () => {
+  const ui = setup({initialRemoteRecords:[
+    {...exampleBook,isbn:'9789865730918',readers:['我'],reading:'已讀完',library:true},
+    {...exampleBook,id:'other',isbn:'986573091X',title:'第二筆'},
+  ]});
+  await ui.ready;
+  const submit = () => ui.get('lookup').listeners.submit({preventDefault(){}});
+  ui.get('isbn').value = '986-573-091-x';
+  submit();
+  assert.equal(ui.get('duplicateList').children.length,2);
+  ui.get('cancelDuplicate').onclick();
+  assert.equal(ui.get('duplicateDialog').open,false);
+  assert.equal(ui.get('editor').hidden,true);
+  submit(); ui.get('addDuplicate').onclick();
+  assert.equal(ui.get('title').value,exampleBook.title);
+  assert.equal(ui.get('notes').value,'');
+  assert.equal(ui.get('readerMe').checked,false);
+  assert.equal(ui.get('library').checked,false);
+  assert.equal(ui.storedRecords().length,2);
+  ui.get('readerChild').checked = true;
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(ui.storedRecords().length,3);
+  assert.equal(ui.storedRecords()[0].reading,'已讀完');
+  assert.equal(ui.get('count').textContent,3);
+  assert.equal(ui.storedRecords()[1].notes,exampleBook.notes);
+  assert.equal(ui.get('childPriceTotal').textContent,'NT$ 350');
+});
+
+test('both lists show cover, title, publication date, readers and price in the same order', () => {
+  const ui = setup({savedRecords: [{...exampleBook,readers:['我','孩子']}]});
   const row = ui.get('list').children[0];
   const button = row.children[0];
   assert.equal(row.tagName, 'LI');
@@ -280,6 +371,12 @@ test('book rows show a left thumbnail, title and price while keeping details beh
   assert.equal(button.children[0].children[1].src, exampleBook.cover);
   assert.match(contentText(row), /爸爸成為爸爸的一天/);
   assert.match(contentText(row), /NT\$ 350/);
+  for (const list of [ui.get('list'),ui.get('shelfList')]) {
+    const cells = list.children[0].children[0].children;
+    assert.deepEqual(cells.slice(0,5).map(cell => cell.className),['book-thumb','book-title','book-date','book-readers','book-price']);
+    assert.equal(cells[2].textContent,'2018-08');
+    assert.equal(cells[3].textContent,'我、孩子');
+  }
   assert.doesNotMatch(contentText(row), /長野英子|詳細筆記/);
   assert.equal(ui.get('bookDialog').open, false);
   button.onclick();
@@ -337,7 +434,8 @@ test('legacy records migrate into the server without erasing the browser backup'
   assert.equal(ui.storedRecords()[0].library, true);
   assert.equal(ui.legacyData().length, 1);
   assert.equal(ui.get('saveBook').disabled, false);
-  assert.match(ui.get('connectionStatus').textContent, /已連接/);
+  assert.equal(ui.get('connectionStatus').textContent,'');
+  assert.equal(ui.get('connectionStatus').hidden,true);
 });
 
 test('access code is required before library records load and can be entered once', async () => {
@@ -350,6 +448,70 @@ test('access code is required before library records load and can be entered onc
   assert.equal(ui.get('connectionPanel').hidden, true);
   assert.match(contentText(ui.get('list')), /爸爸成為爸爸的一天/);
   assert.equal(ui.get('saveBook').disabled, false);
+});
+
+test('TWD totals convert currencies, count shared books in both, and ignore missing or invalid prices', async () => {
+  const prices = [
+    {price:'350',readers:['我']}, {price:'100.25',readers:['孩子']},
+    {price:200,readers:['我','孩子','我']}, {price:'10.50',currency:'USD',readers:['我']},
+    {price:'0.1',currency:'CNY',readers:['孩子']}, {price:'0.2',currency:'RMB',readers:['孩子']},
+    {price:'10',currency:'人民幣',readers:['我','孩子']}, {price:'100',currency:'HKD',readers:['孩子']},
+    {price:'501',currency:'JPY',readers:['我','孩子']},
+    {price:'0',readers:['孩子']}, {price:'',readers:['我','孩子']},
+    {price:' ',readers:['我']}, {price:null,readers:['孩子']},
+    {price:'invalid',readers:['我']}, {price:'Infinity',readers:['孩子']},
+    {price:'-50',readers:['我','孩子']}, {price:900,readers:undefined},
+  ];
+  const ui = setup({savedRecords:prices.map((item,i) => ({...exampleBook,id:'total-' + i,...item}))});
+  await ui.ready;
+  assert.equal(ui.get('priceTotal').textContent,'NT$ 2,563');
+  assert.equal(ui.get('myPriceTotal').textContent,'NT$ 1,062');
+  assert.equal(ui.get('childPriceTotal').textContent,'NT$ 977');
+  assert.equal(ui.get('shelfMyPriceTotal').textContent,ui.get('myPriceTotal').textContent);
+  assert.equal(ui.get('shelfChildPriceTotal').textContent,ui.get('childPriceTotal').textContent);
+  ui.get('openBookshelf').onclick();
+  assert.equal(ui.get('rateNote').hidden,true);
+  ui.get('categoryPicture').onclick();
+  assert.equal(ui.get('shelfMyPriceTotal').textContent,'NT$ 1,062');
+});
+
+test('JPY fractional cents round up to whole TWD after addition and unknown currencies are flagged', async () => {
+  const ui = setup({initialRemoteRecords:[
+    {...exampleBook,id:'a',price:'0.01',currency:'JPY'},
+    {...exampleBook,id:'b',price:'0.01',currency:'JPY'},
+    {...exampleBook,id:'c',price:'99',currency:'EUR'}
+  ]});
+  await ui.ready;
+  assert.equal(ui.get('priceTotal').textContent,'NT$ 1');
+  assert.match(ui.get('rateNote').textContent,/EUR/);
+  assert.match(ui.get('shelfRateNote').textContent,/EUR/);
+  assert.match(contentText(ui.get('list')),/JPY 0.01/);
+});
+
+test('price totals recalculate after editing reader and price fields, deleting and reloading records', async () => {
+  const ui = setup({savedRecords:[{...exampleBook,readers:['我']},{...exampleBook,id:'child-book',readers:['孩子']}]});
+  await ui.ready;
+  assert.equal(ui.get('myPriceTotal').textContent,'NT$ 350');
+  assert.equal(ui.get('childPriceTotal').textContent,'NT$ 350');
+  ui.get('list').children[0].children[0].onclick(); ui.get('editBook').onclick();
+  ui.get('price').value = '120.50'; ui.get('readerChild').checked = true;
+  await ui.get('editor').listeners.submit({preventDefault() {}});
+  assert.equal(ui.get('myPriceTotal').textContent,'NT$ 121');
+  assert.equal(ui.get('childPriceTotal').textContent,'NT$ 471');
+  ui.get('list').children[0].children[0].onclick(); await ui.get('deleteBook').onclick();
+  assert.equal(ui.get('myPriceTotal').textContent,'NT$ 0');
+  assert.equal(ui.get('childPriceTotal').textContent,'NT$ 350');
+  ui.storedRecords()[0].price = '500'; await ui.get('refreshRecords').onclick();
+  assert.equal(ui.get('childPriceTotal').textContent,'NT$ 500');
+});
+
+test('a connection error remains visible after hiding the successful connection message', async () => {
+  const ui = setup(); await ui.ready;
+  assert.equal(ui.get('connectionStatus').hidden,true);
+  ui.context.fetch = async () => ({ok:false,status:503,json:async () => ({error:'暫時無法重新載入'})});
+  await ui.get('refreshRecords').onclick();
+  assert.equal(ui.get('connectionStatus').hidden,false);
+  assert.match(ui.get('connectionStatus').textContent,/暫時無法重新載入/);
 });
 
 test('failed saves preserve the form and do not change stored records', async () => {
@@ -371,17 +533,128 @@ test('records missing a cover request an ISBN cover automatically', async () => 
   assert.equal(holder.children[1].src, '/api/cover?isbn=' + exampleBook.isbn);
 });
 
+test('bookshelf combines category and reader filters without duplicating shared books', async () => {
+  const books = [
+    {...exampleBook,id:'shared',category:'繪本',readers:['我','孩子'],reading:'已讀完'},
+    {...exampleBook,id:'child',title:'孩子的新書',category:'繪本',readers:['孩子'],reading:'待閱讀'},
+    {...exampleBook,id:'other',title:'我的其他書',category:'其他書籍',readers:['我'],reading:'已讀完'},
+    {...exampleBook,id:'legacy',title:'舊紀錄',category:undefined,readers:undefined},
+  ];
+  const ui = setup({savedRecords:books}); await ui.ready;
+  ui.get('openBookshelf').onclick();
+  assert.equal(ui.get('journalView').hidden,true);
+  assert.equal(ui.get('bookshelfView').hidden,false);
+  assert.equal(ui.get('shelfList').children.length,4);
+  ui.get('categoryPicture').onclick();
+  assert.equal(ui.get('shelfList').children.length,2);
+  ui.get('filterMe').checked = true; ui.get('filterMe').listeners.change();
+  assert.equal(ui.get('shelfList').children.length,1);
+  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
+  assert.equal(ui.get('shelfList').children.length,2);
+  assert.match(ui.get('shelfCount').textContent,/顯示 2 本/);
+  ui.get('categoryOther').onclick();
+  assert.match(contentText(ui.get('shelfList')),/我的其他書/);
+  ui.get('clearShelfFilters').onclick();
+  assert.equal(ui.get('shelfList').children.length,4);
+  ui.get('categoryNone').onclick();
+  assert.match(contentText(ui.get('shelfList')),/舊紀錄/);
+  ui.get('filterMe').checked = true; ui.get('filterMe').listeners.change();
+  assert.match(contentText(ui.get('shelfList')),/沒有符合條件/);
+  assert.equal(ui.get('openBookshelf').attributes['aria-expanded'],'true');
+  ui.get('openBookshelf').onclick();
+  assert.equal(ui.get('journalView').hidden,false);
+  assert.equal(ui.get('bookshelfView').hidden,true);
+  assert.equal(ui.get('openBookshelf').attributes['aria-expanded'],'false');
+  ui.get('openBookshelf').onclick();
+  assert.equal(ui.get('bookshelfView').hidden,false);
+  assert.equal(ui.get('filterMe').checked,true);
+});
+
+test('editing from bookshelf saves category and both readers and updates the filtered list', async () => {
+  const ui = setup({savedRecords:[{...exampleBook,category:'繪本',readers:['孩子']}]}); await ui.ready;
+  ui.get('openBookshelf').onclick(); ui.get('categoryPicture').onclick();
+  ui.get('shelfList').children[0].children[0].onclick();
+  assert.match(contentText(ui.get('bookDetailFields')),/繪本/);
+  ui.get('editBook').onclick();
+  assert.equal(ui.get('journalView').hidden,false);
+  assert.equal(ui.get('category').value,'繪本');
+  assert.equal(ui.get('readerMe').checked,false); assert.equal(ui.get('readerChild').checked,true);
+  ui.get('category').value = '其他書籍'; ui.get('readerMe').checked = true;
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(ui.storedRecords()[0].category,'其他書籍');
+  assert.deepEqual(Array.from(ui.storedRecords()[0].readers),['我','孩子']);
+  assert.match(contentText(ui.get('shelfList')),/沒有符合條件/);
+});
+
+test('bookshelf requires login before opening', async () => {
+  const ui = setup({requireAccessCode:true}); await ui.ready;
+  ui.get('openBookshelf').onclick();
+  assert.equal(ui.get('bookshelfView').hidden,true);
+  assert.match(ui.get('connectionStatus').textContent,/請先登入/);
+});
+
+test('Google sign-in replaces the code form, loads records and supports logout', async () => {
+  const ui = setup({googleAuth:true,requireAccessCode:true,initialRemoteRecords:[exampleBook]});
+  await ui.ready;
+  assert.equal(ui.get('connectForm').hidden,true);
+  assert.equal(ui.get('googleLogin').hidden,false);
+  assert.equal(ui.context.googleOptions.nonce,'test-nonce');
+  await ui.context.googleOptions.callback({credential:'wrong-google-account'});
+  assert.equal(ui.get('saveBook').disabled,true);
+  assert.match(ui.get('connectionStatus').textContent,/沒有權限/);
+  await ui.context.googleOptions.callback({credential:'valid-google-token'});
+  assert.equal(ui.get('connectionPanel').hidden,true);
+  assert.match(contentText(ui.get('list')),/爸爸成為爸爸的一天/);
+  assert.equal(ui.get('logout').hidden,false);
+  await ui.get('logout').onclick();
+  assert.equal(ui.get('myPriceTotal').textContent,'NT$ 0');
+  assert.equal(ui.get('childPriceTotal').textContent,'NT$ 0');
+  assert.equal(ui.get('logout').hidden,true);
+  assert.equal(ui.get('saveBook').disabled,true);
+  assert.equal(ui.get('list').children.length,1);
+  assert.doesNotMatch(contentText(ui.get('list')),/爸爸成為爸爸的一天/);
+});
+
+test('blocked Google script gives a retry message without exposing the code form', async () => {
+  const ui = setup({googleAuth:true,googleScriptMissing:true,requireAccessCode:true});
+  await ui.ready;
+  assert.match(ui.get('connectionStatus').textContent,/無法載入 Google 登入/);
+  assert.equal(ui.get('connectForm').hidden,true);
+  assert.equal(ui.get('retryGoogle').disabled,false);
+  assert.equal(ui.get('saveBook').disabled,true);
+});
+
 test('JSON backup import merges phone records without overwriting newer cloud data', async () => {
   const current = {...exampleBook,notes:'較新的雲端筆記'};
   const ui = setup({savedRecords:[],initialRemoteRecords:[current]});
   await ui.ready;
+  ui.get('openBookshelf').onclick();
   const backup = {format:'reading-passbook-v2',records:[{...exampleBook,notes:'舊筆記'},{...exampleBook,id:'phone-book'}],covers:[]};
   ui.get('backupFile').files = [{size:1000,text:async () => JSON.stringify(backup)}];
   await ui.get('backupFile').listeners.change();
   assert.equal(ui.storedRecords().length,2);
   assert.equal(ui.storedRecords().find(book => book.id === current.id).notes,current.notes);
-  assert.match(ui.get('status').textContent,/備份已匯入/);
+  assert.match(ui.get('shelfStatus').textContent,/備份已匯入/);
   assert.equal(ui.get('importBackup').disabled,false);
   await ui.get('backupFile').listeners.change();
   assert.equal(ui.storedRecords().length,2);
+});
+
+test('journal counts every record regardless of previous status and exposes source and entry controls', async () => {
+  const ui = setup({savedRecords:[
+    {...exampleBook,reading:'已讀完',library:true},
+    {...exampleBook,id:'second',reading:'閱讀中',library:false,source:'國家圖書館'}
+  ]});
+  await ui.ready;
+  assert.equal(ui.get('count').textContent,2);
+  assert.equal(ui.get('list').children[0].children[0].children[5].textContent,'圖書館');
+  assert.equal(ui.get('list').children[1].children[0].children[5].textContent,'國家圖書館');
+  ui.get('entryPanel').hidden = true;
+  ui.get('addBook').onclick();
+  assert.equal(ui.get('entryPanel').hidden,false);
+  ui.get('addBook').onclick();
+  assert.equal(ui.get('entryPanel').hidden,true);
+  ui.get('list').children[0].children[0].onclick();
+  ui.get('editBook').onclick();
+  assert.equal(ui.get('entryPanel').hidden,false);
 });
