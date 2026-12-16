@@ -665,8 +665,10 @@ test('journal counts every record regardless of previous status and exposes sour
   ui.get('entryPanel').hidden = true;
   ui.get('addBook').onclick();
   assert.equal(ui.get('entryPanel').hidden,false);
+  assert.equal(ui.get('cameraArea').hidden,false);
   ui.get('addBook').onclick();
   assert.equal(ui.get('entryPanel').hidden,true);
+  assert.equal(ui.get('cameraArea').hidden,true);
   ui.get('list').children[0].children[0].onclick();
   ui.get('editBook').onclick();
   assert.equal(ui.get('entryPanel').hidden,false);

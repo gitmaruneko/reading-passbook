@@ -25,7 +25,10 @@ function setEntryOpen(open) {
 }
 $('addBook').onclick = () => {
   setEntryOpen($('entryPanel').hidden);
-  if (!$('entryPanel').hidden) $('isbn').focus();
+  if ($('entryPanel').hidden) return;
+  // Start inside the tap so mobile browsers grant camera access.
+  $('camera').onclick();
+  if (!scanning) $('isbn').focus();
 };
 $('home').onclick = showJournal;
 const toolsMenu = $('tools');
