@@ -4,6 +4,21 @@ const test = require('node:test');
 const vm = require('node:vm');
 const app = fs.readFileSync(__dirname + '/app.js', 'utf8');
 
+function categoryBoxes(ui,key) {
+  return ui.get(key).children.map(label => label.children[0]);
+}
+function checkedCategory(ui,key) {
+  const selected = categoryBoxes(ui,key).filter(box => box.checked);
+  assert.ok(selected.length <= 1);
+  return selected[0]?.value || '';
+}
+function toggleCategory(ui,key,name) {
+  const box = categoryBoxes(ui,key).find(box => box.value === name);
+  assert.equal(box.type,'checkbox');
+  box.checked = !box.checked;
+  box.listeners.change();
+}
+
 function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], initialRemoteRecords = savedRecords, requireAccessCode = false, googleAuth = false, googleScriptMissing = false} = {}) {
   const elements = new Map();
   const counts = {trackStops: 0, scannerStops: 0, mediaCalls: 0, fetchCalls: 0};
@@ -337,7 +352,7 @@ test('camera detects an existing book and opens the correct original without que
 
 test('equivalent ISBNs match all originals, cancellation and intentional new entries preserve reading history', async () => {
   const ui = setup({initialRemoteRecords:[
-    {...exampleBook,isbn:'9789865730918',readers:['我'],reading:'已讀完',library:true},
+    {...exampleBook,isbn:'9789865730918',category:'繪本',readers:['我'],reading:'已讀完',library:true},
     {...exampleBook,id:'other',isbn:'986573091X',title:'第二筆'},
   ]});
   await ui.ready;
@@ -358,6 +373,7 @@ test('equivalent ISBNs match all originals, cancellation and intentional new ent
   await ui.get('editor').listeners.submit({preventDefault(){}});
   assert.equal(ui.storedRecords().length,3);
   assert.equal(ui.storedRecords()[0].reading,'已讀完');
+  assert.equal(ui.storedRecords()[0].category,undefined);
   assert.equal(ui.get('count').textContent,3);
   assert.equal(ui.storedRecords()[1].notes,exampleBook.notes);
   assert.equal(ui.get('childPriceTotal').textContent,'NT$ 350');
@@ -475,7 +491,7 @@ test('TWD totals convert currencies, count shared books in both, and ignore miss
   assert.equal(ui.get('shelfChildPriceTotal').textContent,ui.get('childPriceTotal').textContent);
   ui.get('openBookshelf').onclick();
   assert.equal(ui.get('rateNote').hidden,true);
-  ui.get('categoryPicture').onclick();
+  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
   assert.equal(ui.get('shelfMyPriceTotal').textContent,'NT$ 1,062');
 });
 
@@ -539,9 +555,9 @@ test('records missing a cover request an ISBN cover automatically', async () => 
 
 test('bookshelf combines category and reader filters without duplicating shared books', async () => {
   const books = [
-    {...exampleBook,id:'shared',category:'繪本',readers:['我','孩子'],reading:'已讀完'},
-    {...exampleBook,id:'child',title:'孩子的新書',category:'繪本',readers:['孩子'],reading:'待閱讀'},
-    {...exampleBook,id:'other',title:'我的其他書',category:'其他書籍',readers:['我'],reading:'已讀完'},
+    {...exampleBook,id:'shared',childCategory:'故事',readers:['我','孩子'],reading:'已讀完'},
+    {...exampleBook,id:'child',title:'孩子的新書',category:'繪本',childCategory:'故事',readers:['孩子'],reading:'待閱讀'},
+    {...exampleBook,id:'other',title:'我的其他書',adultCategory:'科技',readers:['我'],reading:'已讀完'},
     {...exampleBook,id:'legacy',title:'舊紀錄',category:undefined,readers:undefined},
   ];
   const ui = setup({savedRecords:books}); await ui.ready;
@@ -549,20 +565,22 @@ test('bookshelf combines category and reader filters without duplicating shared 
   assert.equal(ui.get('journalView').hidden,true);
   assert.equal(ui.get('bookshelfView').hidden,false);
   assert.equal(ui.get('shelfList').children.length,4);
-  ui.get('categoryPicture').onclick();
-  assert.equal(ui.get('shelfList').children.length,2);
   ui.get('filterMe').checked = true; ui.get('filterMe').listeners.change();
-  assert.equal(ui.get('shelfList').children.length,1);
-  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
   assert.equal(ui.get('shelfList').children.length,2);
+  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
+  assert.equal(ui.get('shelfList').children.length,3);
+  const selectTopic = name => ui.get('categoryStats').children.flatMap(group => group.children)
+    .find(button => button.textContent.startsWith(name)).onclick();
+  selectTopic('故事');
   assert.match(ui.get('shelfCount').textContent,/顯示 2 本/);
-  ui.get('categoryOther').onclick();
+  selectTopic('科技');
+  assert.equal(ui.get('shelfList').children.length,1);
   assert.match(contentText(ui.get('shelfList')),/我的其他書/);
   ui.get('clearShelfFilters').onclick();
   assert.equal(ui.get('shelfList').children.length,4);
-  ui.get('categoryNone').onclick();
   assert.match(contentText(ui.get('shelfList')),/舊紀錄/);
   ui.get('filterMe').checked = true; ui.get('filterMe').listeners.change();
+  selectTopic('教育');
   assert.match(contentText(ui.get('shelfList')),/沒有符合條件/);
   assert.equal(ui.get('openBookshelf').attributes['aria-expanded'],'true');
   ui.get('openBookshelf').onclick();
@@ -575,17 +593,22 @@ test('bookshelf combines category and reader filters without duplicating shared 
 });
 
 test('editing from bookshelf saves category and both readers and updates the filtered list', async () => {
-  const ui = setup({savedRecords:[{...exampleBook,category:'繪本',readers:['孩子']}]}); await ui.ready;
-  ui.get('openBookshelf').onclick(); ui.get('categoryPicture').onclick();
+  const ui = setup({savedRecords:[{...exampleBook,category:'繪本',childCategory:'故事',readers:['孩子']}]}); await ui.ready;
+  ui.get('openBookshelf').onclick();
+  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
+  ui.get('categoryStats').children[1].children.find(b => b.textContent.startsWith('故事')).onclick();
   ui.get('shelfList').children[0].children[0].onclick();
-  assert.match(contentText(ui.get('bookDetailFields')),/繪本/);
+  assert.doesNotMatch(contentText(ui.get('bookDetailFields')),/書籍類型|繪本/);
+  assert.match(contentText(ui.get('bookDetailFields')),/故事/);
   ui.get('editBook').onclick();
   assert.equal(ui.get('journalView').hidden,false);
-  assert.equal(ui.get('category').value,'繪本');
+  assert.equal(checkedCategory(ui,'childCategory'),'故事');
   assert.equal(ui.get('readerMe').checked,false); assert.equal(ui.get('readerChild').checked,true);
-  ui.get('category').value = '其他書籍'; ui.get('readerMe').checked = true;
+  toggleCategory(ui,'childCategory','知識'); toggleCategory(ui,'adultCategory','自然'); ui.get('readerMe').checked = true;
   await ui.get('editor').listeners.submit({preventDefault(){}});
-  assert.equal(ui.storedRecords()[0].category,'其他書籍');
+  assert.equal(ui.storedRecords()[0].category,'繪本');
+  assert.equal(ui.storedRecords()[0].childCategory,'知識');
+  assert.equal(ui.storedRecords()[0].adultCategory,'自然');
   assert.deepEqual(Array.from(ui.storedRecords()[0].readers),['我','孩子']);
   assert.match(contentText(ui.get('shelfList')),/沒有符合條件/);
 });
@@ -691,7 +714,7 @@ test('lookup recommends categories independently without selecting a reader', as
   ]) {
     ui.context.fetch = async () => ({ok:true,json:async () => ({isbn:exampleBook.isbn,...metadata})});
     await vm.runInContext("lookup('9789862942086')",ui.context);
-    assert.equal(ui.get(key).value,expected);
+    assert.equal(checkedCategory(ui,key),expected);
     assert.equal(ui.get('readerMe').checked,false);
     assert.equal(ui.get('readerChild').checked,false);
   }
@@ -705,16 +728,16 @@ test('rescan prefers each reader’s latest correction, including edits to older
   await ui.ready;
   vm.runInContext("openBook('book-1')",ui.context);
   ui.get('editBook').onclick();
-  assert.equal(ui.get('adultCategory').value,'');
-  ui.get('adultCategory').value = '其他';
+  assert.equal(checkedCategory(ui,'adultCategory'),'');
+  toggleCategory(ui,'adultCategory','其他');
   await ui.get('editor').listeners.submit({preventDefault(){}});
   const saved = ui.storedRecords()[1];
   assert.equal(saved.price,'350'); assert.equal(saved.library,true); assert.equal(saved.reading,'待閱讀');
   const reload = setup({initialRemoteRecords:ui.storedRecords()}); await reload.ready;
   await vm.runInContext("lookup('986573091X')",reload.context);
   reload.get('addDuplicate').onclick();
-  assert.equal(reload.get('adultCategory').value,'其他');
-  assert.equal(reload.get('childCategory').value,'學習');
+  assert.equal(checkedCategory(reload,'adultCategory'),'其他');
+  assert.equal(checkedCategory(reload,'childCategory'),'學習');
   assert.equal(reload.counts.fetchCalls,0);
 });
 
@@ -734,4 +757,27 @@ test('category filters count shared books once per reader and include unclassifi
   assert.equal(ui.get('shelfList').children.length,1);
   ui.get('clearShelfFilters').onclick();
   assert.equal(ui.get('shelfList').children.length,2);
+});
+
+test('reader checkboxes allow one category each and remember a cleared recommendation', async () => {
+  const ui = setup(); await ui.ready;
+  vm.runInContext("fill({isbn:'9789862942086',title:'天文100問'})",ui.context);
+  for (const id of ['readerMe','readerChild']) {
+    ui.get(id).checked = true;
+    ui.get(id).listeners.change();
+  }
+  assert.equal(categoryBoxes(ui,'adultCategory').length,7);
+  assert.equal(categoryBoxes(ui,'childCategory').length,4);
+  assert.equal(checkedCategory(ui,'adultCategory'),'自然');
+  toggleCategory(ui,'adultCategory','科技');
+  assert.equal(checkedCategory(ui,'adultCategory'),'科技');
+  toggleCategory(ui,'adultCategory','科技');
+  assert.equal(checkedCategory(ui,'adultCategory'),'');
+  assert.equal(ui.get('adultCategoryHint').hidden,false);
+  assert.equal(checkedCategory(ui,'childCategory'),'知識');
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  await vm.runInContext("lookup('9789862942086')",ui.context);
+  ui.get('addDuplicate').onclick();
+  assert.equal(checkedCategory(ui,'adultCategory'),'');
+  assert.equal(checkedCategory(ui,'childCategory'),'知識');
 });

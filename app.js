@@ -1,8 +1,7 @@
 const $ = id => document.getElementById(id);
-const csvFields = ['title','authors','publisher','date','price','currency','reading','category','adultCategory','childCategory','notes'];
-const fields = csvFields.filter(key => key !== 'reading');
-const shelfFilters = {category:'all',readers:[]};
-const categoryButtons = {categoryAll:'all',categoryPicture:'繪本',categoryOther:'其他書籍',categoryNone:''};
+const csvFields = ['title','authors','publisher','date','price','currency','reading','adultCategory','childCategory','notes'];
+const fields = csvFields.filter(key => !['reading','adultCategory','childCategory'].includes(key));
+const shelfFilters = {topic:null,readers:[]};
 // Match the most specific catalogue fields first. Within each field, first rule wins.
 const changedCategories = new Set();
 const classifications = [
@@ -29,13 +28,29 @@ function recommendCategory(book,rules) {
   }
   return '';
 }
+const categoryInputs = {};
+function selectCategory(key,value) {
+  for (const input of categoryInputs[key]) input.checked = input.value === value;
+  $(key+'Hint').hidden = Boolean(value);
+}
 for (const {key,checkbox,rules} of classifications) {
-  for (const name of categoryNames(rules)) {
-    const option = document.createElement('option');
-    option.textContent = option.value = name;
-    $(key).append(option);
-  }
-  $(key).addEventListener('change',() => changedCategories.add(key));
+  categoryInputs[key] = categoryNames(rules).map(name => {
+    const label = document.createElement('label');
+    label.className = 'checkbox-field';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.name = key;
+    input.value = name;
+    input.addEventListener('change',() => {
+      selectCategory(key,input.checked ? name : '');
+      changedCategories.add(key);
+    });
+    const caption = document.createElement('span');
+    caption.textContent = name;
+    label.append(input,caption);
+    $(key).append(label);
+    return input;
+  });
   $(checkbox).addEventListener('change',() => { $(key+'Field').hidden = !$(checkbox).checked; });
 }
 const storageKey = 'reading-passbook-v1';
@@ -347,7 +362,8 @@ function fill(book) {
   $('readerChild').checked = (book.readers || []).includes('孩子');
   for (const {key,checkbox,rules} of classifications) {
     $(key+'Field').hidden = !$(checkbox).checked;
-    if (!editingId && !book[key] && !book[key+'At']) $(key).value = recommendCategory(book,rules);
+    const saved = editingId || book[key] || book[key+'At'];
+    selectCategory(key,saved ? book[key] : recommendCategory(book,rules));
   }
   coverUrl = book.cover || coverEndpoint(book.isbn);
   activeSource = book.source || ''; activeSourceUrl = book.source_url || '';
@@ -389,8 +405,8 @@ function showDuplicates(isbn,matches) {
   $('duplicateIsbn').textContent = `ISBN ${isbn} · 已有 ${matches.length} 筆紀錄`;
   $('addDuplicate').onclick = () => {
     dialog.close();
-    const {title,authors,publisher,date,price,currency,cover,source,source_url,category} = matches[0];
-    const copy = {isbn,title,authors,publisher,date,price,currency,cover,source,source_url,category};
+    const {title,authors,publisher,date,price,currency,cover,source,source_url} = matches[0];
+    const copy = {isbn,title,authors,publisher,date,price,currency,cover,source,source_url};
     // An edit to an older entry can be newer than the last scan, independently per reader.
     for (const {key} of classifications) {
       const at = key+'At';
@@ -462,12 +478,16 @@ $('editor').addEventListener('submit', async e => {
   book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
   const original = records.find(r => r.id === editingId);
   if (original) {
+    // Preserve the retired book type only when editing an existing record.
+    if (original.category) book.category = original.category;
     book.reading = original.reading || book.reading;
     if (book.currency === currencyCode(original.currency)) book.currency = original.currency;
     if (book.price === initialPrice) book.price = original.price ?? '';
   }
   for (const {reader,key} of classifications) {
-    if (!book.readers.includes(reader)) book[key] = original?.[key] || '';
+    book[key] = book.readers.includes(reader)
+      ? categoryInputs[key].find(input => input.checked)?.value || ''
+      : original?.[key] || '';
     const at = key+'At';
     const changed = book.readers.includes(reader) && (changedCategories.has(key) || book[key] !== (original?.[key] || ''));
     book[at] = changed ? Date.now() : original?.[at] || 0;
@@ -593,13 +613,11 @@ function renderCategoryStats(eligible) {
 }
 function renderShelf() {
   const eligible = records.filter(book =>
-    (shelfFilters.category === 'all' || (book.category || '') === shelfFilters.category) &&
-    (!shelfFilters.readers.length || shelfFilters.readers.some(reader => (book.readers || []).includes(reader)))
+    !shelfFilters.readers.length || shelfFilters.readers.some(reader => book.readers?.includes(reader))
   );
   renderCategoryStats(eligible);
   const topic = shelfFilters.topic;
   const selected = topic ? eligible.filter(book => book.readers?.includes(topic.reader) && (book[topic.key] || '') === topic.name) : eligible;
-  Object.entries(categoryButtons).forEach(([id,value]) => $(id).setAttribute('aria-pressed',String(shelfFilters.category === value)));
   $('shelfCount').textContent = `顯示 ${selected.length} 本 · 全部 ${records.length} 本`;
   const list = $('shelfList'); list.replaceChildren();
   if (!selected.length) {
@@ -624,7 +642,6 @@ $('openBookshelf').onclick = () => {
   $('journalView').hidden = true; $('bookshelfView').hidden = false;
   $('openBookshelf').setAttribute('aria-expanded','true');
 };
-Object.entries(categoryButtons).forEach(([id,value]) => { $(id).onclick = () => { shelfFilters.category = value; renderShelf(); }; });
 function filterReaders() {
   shelfFilters.topic = null;
   shelfFilters.readers = [$('filterMe').checked ? '我' : '',$('filterChild').checked ? '孩子' : ''].filter(Boolean); renderShelf();
@@ -632,7 +649,7 @@ function filterReaders() {
 $('filterMe').addEventListener('change',filterReaders); $('filterChild').addEventListener('change',filterReaders);
 $('clearShelfFilters').onclick = () => {
   shelfFilters.topic = null;
-  shelfFilters.category = 'all'; shelfFilters.readers = [];
+  shelfFilters.readers = [];
   $('filterMe').checked = false; $('filterChild').checked = false; renderShelf();
 };
 function priceLabel(book) {
@@ -663,7 +680,7 @@ function openBook(id) {
     const term = document.createElement('dt'); term.textContent = label;
     const content = document.createElement('dd'); content.textContent = value || '未填寫'; details.append(term, content);
   });
-  [['成人分類',book.adultCategory || '未分類'],['兒童分類',book.childCategory || '未分類'],['書籍類型',book.category || '未分類'],['閱讀者',(book.readers || []).join('、') || '未指定']].forEach(([label,value]) => {
+  [['成人分類',book.adultCategory || '未分類'],['兒童分類',book.childCategory || '未分類'],['閱讀者',(book.readers || []).join('、') || '未指定']].forEach(([label,value]) => {
     const term = document.createElement('dt'); term.textContent = label;
     const content = document.createElement('dd'); content.textContent = value; details.append(term,content);
   });

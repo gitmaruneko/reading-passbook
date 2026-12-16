@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261216-9"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261216-11"></head>
 <body>
 <header>
 <nav aria-label="主要導覽">
@@ -81,13 +81,16 @@
 <label>出版社<input id="publisher"></label>
 <label>出版日期<input id="date" placeholder="例如 2024"></label>
 <div class="grid"><label>價格<input id="price" type="number" min="0" step="0.01" placeholder="未提供可自行填寫"></label><label>幣別<select id="currency"><option>TWD</option><option>USD</option><option value="CNY">CNY（人民幣）</option><option>JPY</option><option>HKD</option></select></label></div>
-<label>書籍類型<select id="category"><option value="">未分類</option><option>繪本</option><option>其他書籍</option></select></label>
 <fieldset class="reader-options"><legend>閱讀者（可複選）</legend><label class="checkbox-field"><input id="readerMe" type="checkbox">我</label><label class="checkbox-field"><input id="readerChild" type="checkbox">孩子</label></fieldset>
-<div class="grid category-fields">
-<label id="adultCategoryField" hidden>成人分類<select id="adultCategory"><option value="">請選擇分類</option></select></label>
-<label id="childCategoryField" hidden>兒童分類<select id="childCategory"><option value="">請選擇分類</option></select></label>
-</div>
-<p class="muted">勾選閱讀者即可確認或修改建議分類。</p>
+<p class="muted">勾選閱讀者後，每人可選一項分類。再點一次可取消。</p>
+<fieldset class="category-field" id="adultCategoryField" hidden>
+<legend>成人分類 <span id="adultCategoryHint">請選擇分類</span></legend>
+<div class="category-options" id="adultCategory"></div>
+</fieldset>
+<fieldset class="category-field" id="childCategoryField" hidden>
+<legend>兒童分類 <span id="childCategoryHint">請選擇分類</span></legend>
+<div class="category-options" id="childCategory"></div>
+</fieldset>
 <label class="checkbox-field" for="library"><input id="library" type="checkbox">圖書館</label>
 <label>閱讀筆記<textarea id="notes" rows="3" placeholder="寫下心得或孩子的反應"></textarea></label>
 <button id="saveBook" type="submit" disabled>儲存至閱讀存摺</button>
@@ -100,7 +103,6 @@
 <section id="bookshelfView" hidden aria-labelledby="shelfHeading">
 <div class="shelf-heading"><h2 id="shelfHeading">我的書冊</h2></div>
 <div class="panel shelf-filters">
-<fieldset><legend>書籍類型</legend><div class="filter-buttons"><button id="categoryAll" type="button" aria-pressed="true">全部書籍</button><button id="categoryPicture" type="button" aria-pressed="false">繪本</button><button id="categoryOther" type="button" aria-pressed="false">其他書籍</button><button id="categoryNone" type="button" aria-pressed="false">未分類</button></div></fieldset>
 <fieldset class="reader-options"><legend>閱讀者（可複選）</legend><label class="checkbox-field"><input id="filterMe" type="checkbox">我</label><label class="checkbox-field"><input id="filterChild" type="checkbox">孩子</label><button id="clearShelfFilters" type="button" class="secondary">清除篩選</button></fieldset>
 <p class="muted">勾選閱讀者查看各分類冊數與定價。點選分類篩選書目，再點一次取消。</p>
 <div id="categoryStats" hidden></div>
@@ -123,5 +125,5 @@
 <p id="detailStatus" role="status" aria-live="polite"></p>
 <div class="actions"><button id="editBook" type="button">編輯紀錄</button><button id="deleteBook" type="button" class="secondary">刪除紀錄</button></div>
 </dialog>
-<script src="/app.js?v=20261216-9"></script>
+<script src="/app.js?v=20261216-11"></script>
 </body></html>
