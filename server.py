@@ -110,7 +110,7 @@ def parse_ncl_record(content, isbn):
     page = NclPage(content)
     fields = {}
     for row in page.rows:
-        if len(row) == 2 and row[0]['label'] in ('書名', '作者', '出版機構'):
+        if len(row) == 2 and row[0]['label'] in ('書名', '作者', '出版機構', '副書名', '副標題', '主題', '分類', '主題詞', '簡介', '內容簡介'):
             fields[row[0]['label']] = row[1]['text']
     for row in page.rows:
         cells = {cell['label']: cell for cell in row if cell['label']}
@@ -130,7 +130,10 @@ def parse_ncl_record(content, isbn):
             date = f'{int(match[1]) + 1911}-{int(match[2]):02d}'
         price = re.fullmatch(r'NT\$\s*([\d,]+(?:\.\d+)?)', cells.get('定價', {}).get('text', ''))
         cover = cells.get('封面', {}).get('image', '')
-        return {'title': title, 'authors': fields.get('作者', ''),
+        return {'subtitle': fields.get('副書名') or fields.get('副標題', ''),
+                'subjects': [fields[k] for k in ('主題', '分類', '主題詞') if fields.get(k)],
+                'description': fields.get('內容簡介') or fields.get('簡介', ''),
+                'title': title, 'authors': fields.get('作者', ''),
                 'publisher': fields.get('出版機構', ''), 'date': date,
                 'price': float(price[1].replace(',', '')) if price else '', 'currency': 'TWD',
                 'cover': urllib.parse.urljoin('https://isbn.ncl.edu.tw/NEW_ISBNNet/', cover) if cover and 'no_cover' not in cover else '',
@@ -198,6 +201,8 @@ def lookup(isbn):
             if not any(canonical_isbn(x.get('identifier', '')) == canonical_isbn(isbn) for x in v.get('industryIdentifiers', [])):
                 continue
             sale = item.get('saleInfo', {}).get('listPrice', {})
+            result.update(subtitle=v.get('subtitle'), subjects=v.get('categories'),
+                          description=(v.get('description') or '')[:4000])
             result.update(title=v.get('title', ''), authors=', '.join(v.get('authors', [])), publisher=v.get('publisher', ''), date=v.get('publishedDate', ''), cover=v.get('imageLinks', {}).get('thumbnail', '').replace('http:', 'https:'), price=sale.get('amount', ''), currency=sale.get('currencyCode', 'TWD'), source='Google Books')
             break
     except Exception as error:
@@ -207,6 +212,11 @@ def lookup(isbn):
             key = 'ISBN:' + isbn
             data = fetch('https://openlibrary.org/api/books?' + urllib.parse.urlencode({'bibkeys': key, 'jscmd': 'data', 'format': 'json'})).get(key, {})
             if data:
+                description = data.get('description') or next(iter(data.get('excerpts') or []), {})
+                if isinstance(description, dict):
+                    description = description.get('value') or description.get('text', '')
+                result.update(subtitle=data.get('subtitle'), description=str(description)[:4000],
+                              subjects=[x.get('name') if isinstance(x, dict) else x for x in data.get('subjects') or []])
                 result.update(title=data.get('title', ''), authors=', '.join(x.get('name', '') for x in data.get('authors', [])), publisher=', '.join(x.get('name', '') for x in data.get('publishers', [])), date=data.get('publish_date', ''), cover=data.get('cover', {}).get('medium', ''), source='Open Library')
         except Exception as error:
             failed('Open Library', error)

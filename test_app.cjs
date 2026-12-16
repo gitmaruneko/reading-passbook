@@ -673,3 +673,65 @@ test('journal counts every record regardless of previous status and exposes sour
   ui.get('editBook').onclick();
   assert.equal(ui.get('entryPanel').hidden,false);
 });
+
+test('lookup recommends categories independently without selecting a reader', async () => {
+  const ui = setup(); await ui.ready;
+  for (const [metadata,key,expected] of [
+    [{title:'軟體架構師的12項修練'},'adultCategory','科技'],
+    [{title:'哲學與人生'},'adultCategory','人文'],
+    [{title:'家常料理食譜'},'adultCategory','生活'],
+    [{title:'經濟學原理'},'adultCategory','社會'],
+    [{title:'天文100問'},'childCategory','知識'],
+    [{title:'小兔子拿走了我的帽子'},'childCategory','故事'],
+    [{title:'注音練習本'},'childCategory','學習'],
+    [{title:'孩子',subtitle:'親職教養'},'adultCategory','教育'],
+    [{title:'孩子'},'childCategory',''],
+    [{title:'一本書',subjects:['Physics']},'adultCategory','自然'],
+    [{title:'一本書',description:'這是一本繪本'},'childCategory','故事'],
+  ]) {
+    ui.context.fetch = async () => ({ok:true,json:async () => ({isbn:exampleBook.isbn,...metadata})});
+    await vm.runInContext("lookup('9789862942086')",ui.context);
+    assert.equal(ui.get(key).value,expected);
+    assert.equal(ui.get('readerMe').checked,false);
+    assert.equal(ui.get('readerChild').checked,false);
+  }
+});
+
+test('rescan prefers each reader’s latest correction, including edits to older entries', async () => {
+  const ui = setup({initialRemoteRecords:[
+    {...exampleBook,id:'new',isbn:'986573091X',adultCategory:'自然',childCategory:'學習',childCategoryAt:500},
+    {...exampleBook,isbn:'9789865730918',childCategory:'知識',library:true,readers:['我','孩子']},
+  ]});
+  await ui.ready;
+  vm.runInContext("openBook('book-1')",ui.context);
+  ui.get('editBook').onclick();
+  assert.equal(ui.get('adultCategory').value,'');
+  ui.get('adultCategory').value = '其他';
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  const saved = ui.storedRecords()[1];
+  assert.equal(saved.price,'350'); assert.equal(saved.library,true); assert.equal(saved.reading,'待閱讀');
+  const reload = setup({initialRemoteRecords:ui.storedRecords()}); await reload.ready;
+  await vm.runInContext("lookup('986573091X')",reload.context);
+  reload.get('addDuplicate').onclick();
+  assert.equal(reload.get('adultCategory').value,'其他');
+  assert.equal(reload.get('childCategory').value,'學習');
+  assert.equal(reload.counts.fetchCalls,0);
+});
+
+test('category filters count shared books once per reader and include unclassified history', async () => {
+  const ui = setup({initialRemoteRecords:[
+    {...exampleBook,adultCategory:'人文',childCategory:'故事',readers:['我','孩子'],price:'101',currency:'JPY'},
+    {...exampleBook,id:'legacy',readers:['我']},
+  ]}); await ui.ready;
+  ui.get('filterMe').checked = true; ui.get('filterMe').listeners.change();
+  const stats = ui.get('categoryStats');
+  assert.match(contentText(stats),/人文 · 1 本NT\$ 26/);
+  assert.match(contentText(stats),/未分類 · 1 本NT\$ 350/);
+  assert.doesNotMatch(contentText(stats),/故事/);
+  ui.get('filterChild').checked = true; ui.get('filterChild').listeners.change();
+  assert.match(contentText(stats),/故事 · 1 本NT\$ 26/);
+  stats.children[3].children.find(b => b.textContent.startsWith('故事')).onclick();
+  assert.equal(ui.get('shelfList').children.length,1);
+  ui.get('clearShelfFilters').onclick();
+  assert.equal(ui.get('shelfList').children.length,2);
+});

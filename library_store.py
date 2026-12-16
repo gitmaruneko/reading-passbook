@@ -56,6 +56,14 @@ def validate_record(value, record_id=None):
     if readers is not None and (not isinstance(readers, list) or len(readers) > 2 or any(reader not in ('我', '孩子') for reader in readers)):
         raise ValueError('Invalid readers')
     record['category'] = category or ''
+    categories = {'adultCategory': ('', '科技', '人文', '生活', '自然', '教育', '社會', '其他'),
+                  'childCategory': ('', '故事', '知識', '學習', '其他')}
+    for key, choices in categories.items():
+        at = key + 'At'
+        record[key] = value.get(key, '')
+        record[at] = value.get(at, 0)
+        if record[key] not in choices or type(record[at]) is not int or not 0 <= record[at] <= 2**53 - 1:
+            raise ValueError('Invalid reader category')
     record['readers'] = [reader for reader in ('我', '孩子') if reader in (readers or [])]
     record['id'] = record_id or value.get('id') or str(uuid.uuid4())
     if not isinstance(record['id'], str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}', record['id']):
@@ -127,6 +135,15 @@ class LibraryStore:
                 revision = value.get('revision')
                 if type(revision) is not int:
                     raise ValueError('A record revision is required')
+                omitted = [key for key in ('adultCategory', 'childCategory') if key not in value]
+                if omitted:
+                    row = db.execute('SELECT payload FROM records WHERE id=? AND revision=?', (record_id, revision)).fetchone()
+                    if row:
+                        previous = json.loads(row['payload'])
+                        for key in omitted:
+                            record[key] = previous.get(key, '')
+                            record[key + 'At'] = previous.get(key + 'At', 0)
+                        payload = json.dumps(record, ensure_ascii=False)
                 changed = db.execute('UPDATE records SET payload=?, revision=revision+1 WHERE id=? AND revision=?',
                                      (payload, record_id, revision)).rowcount
                 if not changed:

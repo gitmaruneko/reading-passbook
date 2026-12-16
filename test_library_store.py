@@ -25,6 +25,17 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.store = LibraryStore(self.temporary.name)
 
+    def test_reader_categories_survive_import_legacy_edit_and_backup(self):
+        self.store.import_legacy([dict(BOOK, adultCategory='教育', childCategory='學習', adultCategoryAt=456)])
+        self.store.save(dict(BOOK, revision=1), BOOK['id'])
+        with sqlite3.connect(':memory:') as backup:
+            backup.deserialize(self.store.snapshot())
+            record = json.loads(backup.execute('SELECT payload FROM records').fetchone()[0])
+        self.assertEqual((record['adultCategory'], record['childCategory'], record['adultCategoryAt']), ('教育', '學習', 456))
+        for change in ({'childCategory': '教育'}, {'adultCategory': '故事'}):
+            with self.assertRaises(ValueError):
+                self.store.save(dict(BOOK, **change))
+
     def test_category_and_readers_persist_with_legacy_defaults(self):
         saved = self.store.save(dict(BOOK, category='繪本', readers=['孩子', '我']))
         reopened = LibraryStore(self.temporary.name)

@@ -1,8 +1,43 @@
 const $ = id => document.getElementById(id);
-const csvFields = ['title','authors','publisher','date','price','currency','reading','category','notes'];
+const csvFields = ['title','authors','publisher','date','price','currency','reading','category','adultCategory','childCategory','notes'];
 const fields = csvFields.filter(key => key !== 'reading');
 const shelfFilters = {category:'all',readers:[]};
 const categoryButtons = {categoryAll:'all',categoryPicture:'繪本',categoryOther:'其他書籍',categoryNone:''};
+// Match the most specific catalogue fields first. Within each field, first rule wins.
+const changedCategories = new Set();
+const classifications = [
+  {reader:'我', checkbox:'readerMe', key:'adultCategory', rules:[
+    ['教育', /親職|育兒|教養|教育|閱讀教學|學習方法|親子共讀|parenting|education/i],
+    ['科技', /軟體|程式設計|人工智慧|機器學習|深度學習|資訊技術|資訊科技|電腦|測試|演算法|資料庫|科技|software|programming|computers?|artificial intelligence|\b(ai|python|javascript)\b/i],
+    ['社會', /經濟|政治|法律|社會學|社會科學|economics|politics|sociology|\blaw\b/i],
+    ['生活', /料理|食譜|烹飪|健康|旅遊|旅行|理財|投資|cooking|cookbook|health|travel|personal finance/i],
+    ['自然', /物理|化學|天文|宇宙|生物|自然科學|地球科學|生態|astronomy|physics|biology|natural science/i],
+    ['人文', /哲學|歷史|文學|藝術|小說|詩集|散文|人文|philosophy|history|literature|\barts?\b/i],
+  ]},
+  {reader:'孩子', checkbox:'readerChild', key:'childCategory', rules:[
+    ['學習', /注音|練習本|習作|識字|拼音|學寫字|學數學|學英文|九九乘法|worksheet|workbook|phonics/i],
+    ['知識', /百科|科普|天文|宇宙|科學|生態|恐龍圖鑑|圖鑑|十萬個為什麼|\d+問|science|encyclopedia|juvenile nonfiction/i],
+    ['故事', /童話|寓言|故事|繪本|小兔子|冒險記|童書小說|picture book|fairy tales|juvenile fiction|stories/i],
+  ]},
+];
+function categoryNames(rules) { return [...rules.map(([name]) => name),'其他']; }
+function recommendCategory(book,rules) {
+  for (const field of [book.title,book.subtitle,book.subjects,book.categories,book.description]) {
+    const text = Array.isArray(field) ? field.join(' ') : field;
+    const match = text && rules.find(([,pattern]) => pattern.test(text));
+    if (match) return match[0];
+  }
+  return '';
+}
+for (const {key,checkbox,rules} of classifications) {
+  for (const name of categoryNames(rules)) {
+    const option = document.createElement('option');
+    option.textContent = option.value = name;
+    $(key).append(option);
+  }
+  $(key).addEventListener('change',() => changedCategories.add(key));
+  $(checkbox).addEventListener('change',() => { $(key+'Field').hidden = !$(checkbox).checked; });
+}
 const storageKey = 'reading-passbook-v1';
 let records = [], legacyRecords = [], sessionVersion = 0;
 try {
@@ -295,10 +330,13 @@ function validIsbn(s) {
   if (/^\d{9}[\dX]$/.test(s)) return [...s].reduce((a,c,i) => a + (c === 'X' ? 10 : Number(c))*(10-i),0)%11 === 0;
   return false;
 }
+let initialPrice = '';
 function fill(book) {
   editorRun++;
   activeIsbn = book.isbn;
   fields.forEach(k => { $(k).value = book[k] ?? ''; });
+  changedCategories.clear();
+  initialPrice = $('price').value;
   const currency = currencyCode(book.currency);
   if ($('currency').options && !Array.from($('currency').options).some(option => option.value === currency)) {
     $('currency').add(new Option(currency, currency));
@@ -307,6 +345,10 @@ function fill(book) {
   $('library').checked = book.library === true;
   $('readerMe').checked = (book.readers || []).includes('我');
   $('readerChild').checked = (book.readers || []).includes('孩子');
+  for (const {key,checkbox,rules} of classifications) {
+    $(key+'Field').hidden = !$(checkbox).checked;
+    if (!editingId && !book[key] && !book[key+'At']) $(key).value = recommendCategory(book,rules);
+  }
   coverUrl = book.cover || coverEndpoint(book.isbn);
   activeSource = book.source || ''; activeSourceUrl = book.source_url || '';
   previewCover();
@@ -348,7 +390,14 @@ function showDuplicates(isbn,matches) {
   $('addDuplicate').onclick = () => {
     dialog.close();
     const {title,authors,publisher,date,price,currency,cover,source,source_url,category} = matches[0];
-    fill({isbn,title,authors,publisher,date,price,currency,cover,source,source_url,category});
+    const copy = {isbn,title,authors,publisher,date,price,currency,cover,source,source_url,category};
+    // An edit to an older entry can be newer than the last scan, independently per reader.
+    for (const {key} of classifications) {
+      const at = key+'At';
+      const saved = matches.filter(b => b[key] || b[at]).sort((a,b) => (b[at] || 0) - (a[at] || 0))[0];
+      if (saved) { copy[key] = saved[key]; copy[at] = saved[at]; }
+    }
+    fill(copy);
     status('已帶入書目，請選擇閱讀者並確認資料。儲存後會新增一筆紀錄。');
   };
   status('');
@@ -411,6 +460,18 @@ $('editor').addEventListener('submit', async e => {
   fields.forEach(k => book[k] = $(k).value.trim());
   book.library = $('library').checked === true;
   book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
+  const original = records.find(r => r.id === editingId);
+  if (original) {
+    book.reading = original.reading || book.reading;
+    if (book.currency === currencyCode(original.currency)) book.currency = original.currency;
+    if (book.price === initialPrice) book.price = original.price ?? '';
+  }
+  for (const {reader,key} of classifications) {
+    if (!book.readers.includes(reader)) book[key] = original?.[key] || '';
+    const at = key+'At';
+    const changed = book.readers.includes(reader) && (changedCategories.has(key) || book[key] !== (original?.[key] || ''));
+    book[at] = changed ? Date.now() : original?.[at] || 0;
+  }
   $('saveBook').disabled = true;
   try {
     const version = sessionVersion;
@@ -465,18 +526,21 @@ function currencyCode(value) {
   return code || 'TWD';
 }
 const twdRates = new Map([['TWD',1],['USD',32],['CNY',5],['JPY',0.25],['HKD',5]]);
+function priceInCents(book,missingRates) {
+  if (book.price == null || String(book.price).trim() === '') return 0;
+  const amount = Number(book.price);
+  if (!Number.isFinite(amount) || amount < 0) return 0;
+  const currency = currencyCode(book.currency);
+  const rate = twdRates.get(currency);
+  if (!rate) { missingRates?.add(currency); return 0; }
+  // Round up to whole TWD only after summing.
+  return Math.round((amount + Number.EPSILON) * 100) * rate;
+}
 function renderPriceTotals() {
   const totals = {'全部':0,'我':0,'孩子':0};
   const missingRates = new Set();
   for (const book of records) {
-    if (book.price == null || String(book.price).trim() === '') continue;
-    const amount = Number(book.price);
-    if (!Number.isFinite(amount) || amount < 0) continue;
-    const currency = currencyCode(book.currency);
-    const rate = twdRates.get(currency);
-    if (!rate) { missingRates.add(currency); continue; }
-    // JPY may yield quarter cents. Round up to whole TWD only after summing.
-    const cents = Math.round((amount + Number.EPSILON) * 100) * rate;
+    const cents = priceInCents(book,missingRates);
     totals['全部'] += cents;
     for (const reader of ['我','孩子']) {
       if (book.readers?.includes(reader)) totals[reader] += cents;
@@ -491,11 +555,50 @@ function renderPriceTotals() {
     $(id).textContent = missingRates.size ? `${[...missingRates].join('、')} 尚未設定匯率，未計入資產。` : '';
   }
 }
+function renderCategoryStats(eligible) {
+  const panel = $('categoryStats');
+  panel.replaceChildren();
+  panel.hidden = !shelfFilters.readers.length;
+  for (const {reader,key,rules} of classifications) {
+    if (!shelfFilters.readers.includes(reader)) continue;
+    const heading = document.createElement('h4');
+    heading.textContent = reader + ' · 分類與定價';
+    const group = document.createElement('div');
+    group.className = 'category-grid';
+    const totals = new Map([...categoryNames(rules),''].map(name => [name,{count:0,cents:0}]));
+    for (const book of eligible) {
+      if (!book.readers?.includes(reader)) continue;
+      const total = totals.get(book[key] || '');
+      if (total) { total.count++; total.cents += priceInCents(book); }
+    }
+    for (const [name,{count,cents}] of totals) {
+      const button = document.createElement('button');
+      const active = shelfFilters.topic?.reader === reader && shelfFilters.topic.name === name;
+      button.type = 'button';
+      button.setAttribute('aria-pressed',String(active));
+      const amount = document.createElement('span');
+      amount.textContent = 'NT$ ' + Math.ceil(cents/100).toLocaleString('zh-TW');
+      button.textContent = (name || '未分類') + ' · ' + count + ' 本';
+      button.append(amount);
+      button.onclick = () => {
+        shelfFilters.topic = active ? null : {reader,key,name};
+        renderShelf();
+        $(key+'Stats'+name).focus();
+      };
+      button.id = key+'Stats'+name;
+      group.append(button);
+    }
+    panel.append(heading,group);
+  }
+}
 function renderShelf() {
-  const selected = records.filter(book =>
+  const eligible = records.filter(book =>
     (shelfFilters.category === 'all' || (book.category || '') === shelfFilters.category) &&
     (!shelfFilters.readers.length || shelfFilters.readers.some(reader => (book.readers || []).includes(reader)))
   );
+  renderCategoryStats(eligible);
+  const topic = shelfFilters.topic;
+  const selected = topic ? eligible.filter(book => book.readers?.includes(topic.reader) && (book[topic.key] || '') === topic.name) : eligible;
   Object.entries(categoryButtons).forEach(([id,value]) => $(id).setAttribute('aria-pressed',String(shelfFilters.category === value)));
   $('shelfCount').textContent = `顯示 ${selected.length} 本 · 全部 ${records.length} 本`;
   const list = $('shelfList'); list.replaceChildren();
@@ -523,10 +626,12 @@ $('openBookshelf').onclick = () => {
 };
 Object.entries(categoryButtons).forEach(([id,value]) => { $(id).onclick = () => { shelfFilters.category = value; renderShelf(); }; });
 function filterReaders() {
+  shelfFilters.topic = null;
   shelfFilters.readers = [$('filterMe').checked ? '我' : '',$('filterChild').checked ? '孩子' : ''].filter(Boolean); renderShelf();
 }
 $('filterMe').addEventListener('change',filterReaders); $('filterChild').addEventListener('change',filterReaders);
 $('clearShelfFilters').onclick = () => {
+  shelfFilters.topic = null;
   shelfFilters.category = 'all'; shelfFilters.readers = [];
   $('filterMe').checked = false; $('filterChild').checked = false; renderShelf();
 };
@@ -558,7 +663,7 @@ function openBook(id) {
     const term = document.createElement('dt'); term.textContent = label;
     const content = document.createElement('dd'); content.textContent = value || '未填寫'; details.append(term, content);
   });
-  [['分類',book.category || '未分類'],['閱讀者',(book.readers || []).join('、') || '未指定']].forEach(([label,value]) => {
+  [['成人分類',book.adultCategory || '未分類'],['兒童分類',book.childCategory || '未分類'],['書籍類型',book.category || '未分類'],['閱讀者',(book.readers || []).join('、') || '未指定']].forEach(([label,value]) => {
     const term = document.createElement('dt'); term.textContent = label;
     const content = document.createElement('dd'); content.textContent = value; details.append(term,content);
   });

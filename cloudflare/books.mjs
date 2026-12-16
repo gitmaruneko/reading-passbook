@@ -19,7 +19,7 @@ export function parseNclRecord(html,isbn) {
     image:attribute(/<img\b([^>]*)>/i.exec(cell[2])?.[1] || '','src'),
   })));
   const fields = {};
-  for (const row of rows) if (row.length === 2 && ['書名','作者','出版機構'].includes(row[0].label)) fields[row[0].label] = row[1].text;
+  for (const row of rows) if (row.length === 2 && ['書名','作者','出版機構','副書名','副標題','主題','分類','主題詞','簡介','內容簡介'].includes(row[0].label)) fields[row[0].label] = row[1].text;
   for (const row of rows) {
     const cells = Object.fromEntries(row.map(cell => [cell.label,cell]));
     const binding = cells['ISBN(裝訂方式)']?.text || '';
@@ -33,6 +33,8 @@ export function parseNclRecord(html,isbn) {
     const price = /^NT\$\s*([\d,]+(?:\.\d+)?)$/.exec(cells['定價']?.text || '');
     const cover = cells['封面']?.image;
     return {title:fields['書名'] + (volume && !fields['書名'].includes(volume) ? ' ' + volume : ''),
+      subtitle:fields['副書名'] || fields['副標題'], subjects:[fields['主題'],fields['分類'],fields['主題詞']].filter(Boolean),
+      description:fields['內容簡介'] || fields['簡介'],
       authors:fields['作者'] || '', publisher:fields['出版機構'] || '', date,
       price:price ? Number(price[1].replaceAll(',','')) : '', currency:'TWD',
       cover:cover && !cover.includes('no_cover') ? new URL(cover,'https://isbn.ncl.edu.tw/NEW_ISBNNet/').href : '',
@@ -59,7 +61,8 @@ export function parseSanminRecord(html,isbn,url) {
       const names = value => (Array.isArray(value) ? value : [value]).filter(Boolean).map(v => typeof v === 'string' ? v : v.name || '').join('; ');
       // Structured offers contain sale prices. Read the explicitly labelled list price instead.
       const price = /定價\s*[：:]\s*NT\$\s*([\d,]+(?:\.\d+)?)/.exec(text(html));
-      return {title:text(book.name),authors:names(book.author),publisher:names(book.publisher),date:book.datePublished || '',
+      return {subtitle:names(book.alternativeHeadline),subjects:[book.genre,book.about,book.category,book.keywords].map(names).filter(Boolean),
+        description:text(names(book.description)).slice(0,4000),title:text(book.name),authors:names(book.author),publisher:names(book.publisher),date:book.datePublished || '',
         cover:typeof book.image === 'string' && book.image.startsWith('https://') ? book.image : '',
         price:price ? Number(price[1].replaceAll(',','')) : '',currency:'TWD',source:'三民網路書店',source_url:url};
     }
@@ -106,7 +109,8 @@ async function lookupGoogle(isbn,{signal,env}) {
     const v = item.volumeInfo || {};
     if (!(v.industryIdentifiers || []).some(id => canonicalIsbn(id.identifier) === canonicalIsbn(isbn))) continue;
     const sale = item.saleInfo?.listPrice || {};
-    if (v.title) return {title:v.title,authors:(v.authors || []).join(', '),publisher:v.publisher || '',date:v.publishedDate || '',
+    if (v.title) return {subtitle:v.subtitle,subjects:v.categories,description:v.description?.slice(0,4000),
+      title:v.title,authors:(v.authors || []).join(', '),publisher:v.publisher || '',date:v.publishedDate || '',
       cover:(v.imageLinks?.thumbnail || '').replace(/^http:/,'https:'),price:sale.amount ?? '',currency:sale.currencyCode || 'TWD',source:'Google Books'};
   }
   return {};
@@ -114,7 +118,9 @@ async function lookupGoogle(isbn,{signal,env}) {
 async function lookupOpenLibrary(isbn,{signal}) {
   const key = 'ISBN:' + isbn;
   const data = (await (await request('https://openlibrary.org/api/books?' + new URLSearchParams({bibkeys:key,jscmd:'data',format:'json'}),{signal})).json())[key];
-  return data?.title ? {title:data.title,authors:(data.authors || []).map(a => a.name).join(', '),publisher:(data.publishers || []).map(p => p.name).join(', '),date:data.publish_date || '',cover:data.cover?.medium || '',source:'Open Library'} : {};
+  return data?.title ? {subtitle:data.subtitle,subjects:data.subjects?.map(s => s.name || s),
+    description:String(data.description?.value || data.description || data.excerpts?.[0]?.text || '').slice(0,4000),
+    title:data.title,authors:(data.authors || []).map(a => a.name).join(', '),publisher:(data.publishers || []).map(p => p.name).join(', '),date:data.publish_date || '',cover:data.cover?.medium || '',source:'Open Library'} : {};
 }
 
 // Every source has one budget covering redirects, detail pages and response bodies.

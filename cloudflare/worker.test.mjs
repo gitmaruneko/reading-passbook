@@ -17,10 +17,11 @@ test('category and reader validation preserves legacy records and rejects unsupp
 test('Sanmin verifies the product ISBN and uses list price instead of sale price', async t => {
   const product = `<script type="application/ld+json">${JSON.stringify({
     '@type':'Book',isbn:'9789865730918',name:'戰爭來的那一天',author:[{name:'作者'}],
-    publisher:[{name:'水滴'}],datePublished:'2018-05-08',offers:{price:306}
+    genre:'故事',description:'兒童繪本',publisher:[{name:'水滴'}],datePublished:'2018-05-08',offers:{price:306}
   })}</script><div>定價</div>：NT$ 340 元`;
   const book = parseSanminRecord(product,'986573091X','https://www.sanmin.com.tw/product/index/123');
   assert.equal(book.title,'戰爭來的那一天'); assert.equal(book.price,340);
+  assert.deepEqual(book.subjects,['故事']); assert.equal(book.description,'兒童繪本');
   assert.equal(book.authors,'作者'); assert.equal(book.publisher,'水滴');
   assert.deepEqual(parseSanminRecord(product,'9789862942086','unused'),{});
   const urls = [];
@@ -78,10 +79,11 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.doesNotMatch(cookie,new RegExp(code));
   const first = await (await request('/api/records')).json();
   assert.equal(first.storage,'cloudflare-d1'); assert.equal(first.records.length,0);
-  const book = {id:'old-id',isbn:'9789865730918',title:'戰爭來的那天',library:true,price:'340',notes:'原始筆記',category:'繪本',readers:['我','孩子']};
+  const book = {id:'old-id',isbn:'9789865730918',title:'戰爭來的那天',library:true,price:'340',notes:'原始筆記',adultCategory:'人文',childCategory:'故事',childCategoryAt:123,category:'繪本',readers:['我','孩子']};
   assert.equal((await (await request('/api/records/import','POST',{records:[book]})).json()).imported,1);
   assert.equal((await (await request('/api/records/import','POST',{records:[book]})).json()).imported,0);
-  const saved = await (await request('/api/records/old-id','PUT',{...book,revision:1,notes:'已更新'})).json();
+  const {adultCategory,childCategory,childCategoryAt,...legacy} = book;
+  const saved = await (await request('/api/records/old-id','PUT',{...legacy,revision:1,notes:'已更新'})).json();
   assert.equal(saved.record.revision,2); assert.equal(saved.record.library,true);
   assert.equal(saved.record.category,'繪本'); assert.deepEqual(saved.record.readers,['我','孩子']);
   assert.equal((await request('/api/records/old-id','PUT',{...book,revision:1})).status,409);
@@ -97,6 +99,9 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.match(backupResponse.headers.get('Content-Disposition'),/\.json/);
   const backup = await backupResponse.json();
   assert.equal(backup.records[0].notes,'已更新'); assert.equal(backup.covers.length,1);
+  assert.equal(backup.records[0].adultCategory,adultCategory);
+  assert.equal(backup.records[0].childCategory,childCategory);
+  assert.equal(backup.records[0].childCategoryAt,childCategoryAt);
   assert.equal(backup.records[0].category,'繪本'); assert.deepEqual(backup.records[0].readers,['我','孩子']);
   assert.equal((await request('/api/records/old-id','DELETE',{revision:2})).status,200);
   await request('/api/records/import','POST',{records:[{...book,notes:'另一份舊備份'}]});

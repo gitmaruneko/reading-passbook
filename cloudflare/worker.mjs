@@ -41,6 +41,13 @@ export function validateRecord(value, id) {
   if (value.category != null && !['','繪本','其他書籍'].includes(value.category)) throw error('書籍分類不正確');
   if (value.readers != null && (!Array.isArray(value.readers) || value.readers.length > 2 || value.readers.some(reader => !['我','孩子'].includes(reader)))) throw error('閱讀者不正確');
   book.category = value.category || '';
+  const categories = {adultCategory:['','科技','人文','生活','自然','教育','社會','其他'],childCategory:['','故事','知識','學習','其他']};
+  for (const [key,choices] of Object.entries(categories)) {
+    const at = key+'At';
+    book[key] = value[key] ?? '';
+    book[at] = value[at] ?? 0;
+    if (!choices.includes(book[key]) || !Number.isSafeInteger(book[at]) || book[at] < 0) throw error('閱讀分類不正確');
+  }
   book.readers = ['我','孩子'].filter(reader => (value.readers || []).includes(reader));
   if (book.cover.startsWith('data:')) {
     const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(book.cover);
@@ -214,6 +221,18 @@ export default {
         let revision = 1;
         if (match) {
           if (!Number.isInteger(value.revision)) throw error('紀錄版本不正確');
+          // Clients loaded before the category upgrade omit these keys on edit.
+          const omitted = ['adultCategory','childCategory'].filter(key => !(key in value));
+          if (omitted.length) {
+            const row = await env.DB.prepare('SELECT payload FROM records WHERE id=? AND revision=?').bind(book.id,value.revision).first();
+            if (row) {
+              const previous = JSON.parse(row.payload);
+              for (const key of omitted) {
+                book[key] = previous[key] || '';
+                book[key+'At'] = previous[key+'At'] || 0;
+              }
+            }
+          }
           revision = value.revision + 1;
           const result = await env.DB.prepare('UPDATE records SET payload=?,revision=revision+1 WHERE id=? AND revision=?').bind(JSON.stringify(book),book.id,value.revision).run();
           if (!result.meta.changes) throw error('這筆紀錄已在其他裝置更新或刪除，請重新載入後再編輯。',409);

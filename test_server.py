@@ -85,11 +85,12 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(book['title'], 'Matilda')
 
     def test_google_book(self):
-        data = {'items': [{'volumeInfo': {'title': 'Test', 'authors': ['Author'], 'industryIdentifiers': [{'identifier': '9780140328721'}]}, 'saleInfo': {'listPrice': {'amount': 120, 'currencyCode': 'TWD'}}}]}
+        data = {'items': [{'volumeInfo': {'title': 'Test', 'subtitle': '副標', 'categories': ['教育'], 'description': '親職', 'authors': ['Author'], 'industryIdentifiers': [{'identifier': '9780140328721'}]}, 'saleInfo': {'listPrice': {'amount': 120, 'currencyCode': 'TWD'}}}]}
         with patch.object(server, 'fetch', return_value=data):
             book = server.lookup('9780140328721')
         self.assertEqual(book['title'], 'Test')
         self.assertEqual(book['price'], 120)
+        self.assertEqual((book['subtitle'], book['subjects'], book['description']), ('副標', ['教育'], '親職'))
 
     def test_fallback(self):
         data = {'ISBN:9780140328721': {'title': 'Fallback', 'authors': [{'name': 'Writer'}]}}
