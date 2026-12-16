@@ -68,20 +68,56 @@ let lookupRun = 0, lookupController = null;
 let scanCandidate = '', scanCount = 0, scanFirstSeen = 0, scanLastSeen = 0;
 const scanMatchesRequired = 2, scanMinDuration = 80, scanMaxGap = 2000;
 function status(message) { $('status').textContent = message; }
+let saving = false, cameraEntry = false;
+function updateSaveButtons() {
+  $('saveBook').disabled = $('saveNext').disabled = saving || coverLoading || !databaseConnected;
+  $('closeEntry').disabled = $('changeIsbn').disabled = saving;
+}
+function showScanner() {
+  editorRun++;
+  editingId = editingRevision = null;
+  $('entryTitle').textContent = '新增書籍';
+  $('scanTools').hidden = false;
+  $('editor').hidden = $('isbnSummary').hidden = $('scanConfirm').hidden = true;
+  $('saveError').textContent = '';
+  status('');
+}
 function setEntryOpen(open) {
   $('entryPanel').hidden = !open;
+  $('journalIntro').hidden = $('journalLedger').hidden = $('recentBooks').hidden = open;
   $('addBook').setAttribute('aria-expanded', String(open));
-  $('addBook').textContent = open ? '收合表單' : '新增書籍';
-  if (!open) stopCamera();
+  if (!open) {
+    lookupRun++;
+    lookupController?.abort();
+    stopCamera();
+    showScanner();
+    $('isbn').value = '';
+  }
+  window.scrollTo?.(0,0);
 }
+function closeEntry() {
+  if (saving) return;
+  setEntryOpen(false);
+  $('addBook').focus({preventScroll:true});
+}
+$('closeEntry').onclick = closeEntry;
 $('addBook').onclick = () => {
-  setEntryOpen($('entryPanel').hidden);
-  if ($('entryPanel').hidden) return;
-  // Start inside the tap so mobile browsers grant camera access.
-  $('camera').onclick();
-  if (!scanning) $('isbn').focus();
+  if (!$('entryPanel').hidden) return closeEntry();
+  showScanner();
+  setEntryOpen(true);
+  // Request permission directly from the tap, before any asynchronous work.
+  return $('camera').onclick();
 };
-$('home').onclick = showJournal;
+$('changeIsbn').onclick = () => {
+  showScanner();
+  window.scrollTo?.(0,0);
+  $('isbn').focus();
+  $('isbn').select?.();
+};
+$('home').onclick = () => {
+  showJournal();
+  if (!$('entryPanel').hidden) closeEntry();
+};
 const toolsMenu = $('tools');
 window.addEventListener('click', event => {
   if (toolsMenu.open && (!toolsMenu.contains(event.target) || event.target.closest('button'))) {
@@ -126,7 +162,7 @@ function clearLibrary() {
   $('editBook').onclick = $('deleteBook').onclick = $('addDuplicate').onclick = null;
   $('editor').reset();
   $('editor').hidden = $('logout').hidden = $('downloadLegacy').hidden = true;
-  $('saveBook').disabled = true;
+  updateSaveButtons();
   $('connectionPanel').hidden = false;
   setEntryOpen(false);
   showJournal();
@@ -145,7 +181,7 @@ async function api(path, options = {}, raw = false) {
     if (response.status === 401) {
       if (databaseConnected) clearLibrary();
       showJournal();
-      $('connectionPanel').hidden = false; $('saveBook').disabled = true;
+      $('connectionPanel').hidden = false; updateSaveButtons();
       connectionStatus('尚未連接資料庫');
     }
     throw error;
@@ -176,7 +212,7 @@ async function loadLibrary() {
     records = data.records;
     databaseConnected = true;
     $('downloadLegacy').hidden = !legacyRecords.length;
-    $('connectionPanel').hidden = true; $('saveBook').disabled = coverLoading;
+    $('connectionPanel').hidden = true; updateSaveButtons();
     connectionStatus('');
     $('logout').hidden = authProvider !== 'google';
     $('storageLocation').textContent = '閱讀存摺 · 資料儲存在' + storageName;
@@ -320,7 +356,7 @@ $('coverFile').addEventListener('change', async () => {
   if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) { status('請選取 20 MB 以內的圖片。'); return; }
   const run = editorRun;
   let objectUrl;
-  coverLoading = true; $('saveBook').disabled = true;
+  coverLoading = true; updateSaveButtons();
   try {
     objectUrl = URL.createObjectURL(file);
     const image = new Image(); image.src = objectUrl; await image.decode();
@@ -337,7 +373,7 @@ $('coverFile').addEventListener('change', async () => {
   } catch (error) { if (run === editorRun) status(error.message || '無法讀取這張圖片，請改用 JPG 或 PNG。'); }
   finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
-    coverLoading = false; $('saveBook').disabled = !databaseConnected; $('coverFile').value = '';
+    coverLoading = false; updateSaveButtons(); $('coverFile').value = '';
   }
 });
 function normalize(value) { return value.toUpperCase().replace(/[\s-]/g, ''); }
@@ -376,7 +412,13 @@ function fill(book) {
     link.textContent = book.source; $('source').replaceChildren(link);
   }
   $('entryTitle').textContent = editingId ? '編輯紀錄' : '新增書籍';
+  $('scanTools').hidden = true;
+  $('isbnSummary').hidden = $('saveNext').hidden = Boolean(editingId);
+  $('saveBook').textContent = editingId ? '儲存修改' : '儲存並完成';
+  $('confirmedIsbn').textContent = 'ISBN ' + book.isbn;
+  $('saveError').textContent = '';
   $('editor').hidden = false;
+  window.scrollTo?.(0,0);
 }
 function isbnKey(value) {
   const isbn = normalize(String(value || ''));
@@ -421,10 +463,12 @@ function showDuplicates(isbn,matches) {
   dialog.showModal();
 }
 $('cancelDuplicate').onclick = () => { $('duplicateDialog').close(); $('isbn').focus(); };
-async function lookup(raw) {
+async function lookup(raw,fromCamera = false) {
   const isbn = normalize(raw);
   $('isbn').value = isbn;
   if (!validIsbn(isbn)) { status('ISBN 格式或檢查碼不正確，請重新掃描。'); return; }
+  cameraEntry = fromCamera;
+  $('isbn').blur?.();
   const run = ++lookupRun;
   lookupController?.abort();
   stopCamera();
@@ -471,7 +515,10 @@ $('lookup').addEventListener('submit', e => { e.preventDefault(); lookup($('isbn
 $('editor').addEventListener('submit', async e => {
   e.preventDefault();
   if (!databaseConnected) { $('connectionPanel').hidden = false; status('請先連接資料庫，再儲存這筆紀錄。'); return; }
-  if (coverLoading) return;
+  if (coverLoading || saving) return;
+  const keepGoing = !editingId && e.submitter === $('saveNext');
+  const id = editingId;
+  const run = editorRun;
   const book = {isbn: activeIsbn, reading:'已讀完', cover: coverUrl, source: activeSource, source_url: activeSourceUrl};
   if (editingId) { book.id = editingId; book.revision = editingRevision; }
   fields.forEach(k => book[k] = $(k).value.trim());
@@ -493,20 +540,41 @@ $('editor').addEventListener('submit', async e => {
     const changed = book.readers.includes(reader) && (changedCategories.has(key) || book[key] !== (original?.[key] || ''));
     book[at] = changed ? Date.now() : original?.[at] || 0;
   }
-  $('saveBook').disabled = true;
+  saving = true;
+  $('saveError').textContent = '';
+  updateSaveButtons();
   try {
     const version = sessionVersion;
     const data = await api(editingId ? '/api/records/' + encodeURIComponent(editingId) : '/api/records', {
       method: editingId ? 'PUT' : 'POST', body:JSON.stringify(book),
     });
     if (version !== sessionVersion) return;
-    if (editingId) records = records.map(r => r.id === editingId ? data.record : r);
+    if (id) records = records.map(r => r.id === id ? data.record : r);
     else records.unshift(data.record);
-    $('editor').hidden = true; $('isbn').value = ''; editingId = null; editingRevision = null;
-    $('entryTitle').textContent = '新增書籍';
-    status('已儲存至資料庫。'); render(); $('isbn').focus();
-  } catch (error) { status('尚未儲存：' + error.message); }
-  finally { $('saveBook').disabled = !databaseConnected; }
+    render();
+    if (run !== editorRun) return;
+    if (!keepGoing || $('journalView').hidden) {
+      setEntryOpen(false);
+      status('已儲存至資料庫。');
+      $('addBook').focus({preventScroll:true});
+    } else {
+      showScanner();
+      $('isbn').value = '';
+      window.scrollTo?.(0,0);
+      if (cameraEntry) $('camera').onclick();
+      else {
+        status('已儲存，請輸入下一本 ISBN。');
+        $('isbn').focus();
+      }
+    }
+  } catch (error) {
+    const message = '尚未儲存：' + error.message;
+    status(message);
+    $('saveError').textContent = message;
+  } finally {
+    saving = false;
+    updateSaveButtons();
+  }
 });
 function bookRow(book, journal = false) {
     const row = document.createElement('li'); row.className = 'book';
@@ -643,7 +711,10 @@ $('openBookshelf').onclick = () => {
     connectionStatus('請先登入，再開啟我的書冊。');
     $('connectionPanel').scrollIntoView({behavior:'smooth'}); return;
   }
-  stopCamera(); renderShelf(); $('shelfStatus').textContent = '';
+  if (saving) return;
+  if (!$('entryPanel').hidden && $('editor').hidden) setEntryOpen(false);
+  else stopCamera();
+  renderShelf(); $('shelfStatus').textContent = '';
   $('journalView').hidden = true; $('bookshelfView').hidden = false;
   $('openBookshelf').setAttribute('aria-expanded','true');
 };
@@ -739,7 +810,8 @@ function stopCamera() {
   resetScanCandidate();
   if (controls) { controls.stop(); controls = null; }
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
-  $('video').srcObject = null; $('cameraArea').hidden = true; $('camera').disabled = false;
+  $('video').srcObject = null; $('cameraArea').hidden = true;
+  $('camera').hidden = $('camera').disabled = false;
 }
 function resetScanCandidate() {
   scanCandidate = ''; scanCount = 0; scanFirstSeen = 0; scanLastSeen = 0;
@@ -760,7 +832,7 @@ function scanned(value, format) {
   status(`正在核對 ISBN ${s}，請保持條碼清晰穩定…`);
   if (scanCount < scanMatchesRequired || now - scanFirstSeen < scanMinDuration) return;
   stopCamera();
-  lookup(s);
+  lookup(s,true);
 }
 function scanTimedOut() {
   if (!scanning) return;
@@ -772,7 +844,7 @@ function scanTimedOut() {
   } else status('暫時讀不到清晰的 ISBN，已停止相機。請讓條碼完整入鏡、調整距離或光線後重試，也可手動輸入。');
 }
 $('confirmScan').onclick = () => {
-  if (!$('scanConfirm').hidden) return lookup($('scannedIsbn').value);
+  if (!$('scanConfirm').hidden) return lookup($('scannedIsbn').value,true);
 };
 $('scannedIsbn').addEventListener('keydown', event => {
   if (event.key === 'Enter') { event.preventDefault(); $('confirmScan').onclick(); }
@@ -815,11 +887,14 @@ $('camera').onclick = async () => {
   if (!globalThis.isSecureContext) { status('手機相機需要 HTTPS。請在電腦執行 python server.py --ngrok（需先設定 ngrok 帳號），或 python server.py --mobile，再用手機開啟終端機顯示的 HTTPS 網址。'); return; }
   if (!navigator.mediaDevices?.getUserMedia) { status('此瀏覽器不支援相機，請改用 Safari 或 Chrome 開啟，或手動輸入 ISBN。'); return; }
   if (scanning) return;
+  lookupRun++;
+  lookupController?.abort();
+  window.scrollTo?.(0,0);
   resetScanCandidate();
   $('scanConfirm').hidden = true; $('editor').hidden = true;
   const run = ++cameraRun;
   let stage = 'permission';
-  scanning = true; $('cameraArea').hidden = false; $('camera').disabled = true;
+  scanning = true; $('cameraArea').hidden = false; $('camera').hidden = $('camera').disabled = true;
   status('正在開啟相機，請允許相機權限…');
   try {
     // Request permission in the click handler before waiting for any script download.
@@ -846,15 +921,18 @@ $('camera').onclick = async () => {
     if (run !== cameraRun) { started.stop(); return; }
     controls = started;
     scanTimer = setTimeout(scanTimedOut, 15000);
-    if (scanning) status('將書背以 978 或 979 開頭的 ISBN 條碼對準相機，避開借閱貼紙，並保持穩定。');
+    if (scanning) status('');
   } catch (error) {
     if (run !== cameraRun) return;
     console.error('Camera failed at ' + stage, error);
     stopCamera(); status(cameraError(error, stage));
   }
 };
-$('stop').onclick = stopCamera;
+$('stop').onclick = () => { stopCamera(); status(''); };
+$('isbn').addEventListener('focus',() => {
+  if (scanning) { stopCamera(); status(''); }
+});
 window.addEventListener('pagehide', stopCamera);
 render();
-$('saveBook').disabled = true;
+updateSaveButtons();
 var libraryReady = initializeLibrary();

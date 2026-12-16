@@ -817,3 +817,58 @@ test('asset buttons toggle readers, reset the topic and restore the full shelf',
   assert.equal(child.attributes['aria-pressed'],'false');
   assert.equal(me.attributes['aria-pressed'],'false');
 });
+
+test('camera-first entry continues after successful save, then finishes at home', async () => {
+  const ui = setup(); await ui.ready;
+  ui.get('entryPanel').hidden = true;
+  await ui.get('addBook').onclick();
+  for (const id of ['journalIntro','journalLedger','recentBooks','camera']) assert.equal(ui.get(id).hidden,true);
+  for (const [isbn,button] of [['9789862942086','saveNext'],['9789862342503','saveBook']]) {
+    assert.equal(ui.get('cameraArea').hidden,false);
+    ui.scan(isbn); ui.scan(isbn);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.get('scanTools').hidden,true);
+    assert.equal(ui.get('editor').hidden,false);
+    assert.equal(ui.get('saveNext').disabled,false);
+    await ui.get('editor').listeners.submit({preventDefault(){},submitter:ui.get(button)});
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(ui.counts.mediaCalls,2);
+  assert.equal(ui.counts.trackStops,2);
+  assert.equal(ui.storedRecords().length,2);
+  assert.equal(ui.get('entryPanel').hidden,true);
+  assert.equal(ui.get('journalLedger').hidden,false);
+});
+
+test('manual continuation stays in ISBN mode and closing cancels a pending lookup', async () => {
+  const ui = setup(); await ui.ready;
+  ui.get('entryPanel').hidden = true;
+  await ui.get('addBook').onclick();
+  ui.get('isbn').listeners.focus();
+  assert.equal(ui.get('cameraArea').hidden,true);
+  await vm.runInContext("lookup('9789862942086')",ui.context);
+  await ui.get('editor').listeners.submit({preventDefault(){},submitter:ui.get('saveNext')});
+  assert.equal(ui.get('isbn').value,'');
+  assert.equal(ui.get('scanTools').hidden,false);
+  assert.equal(ui.counts.mediaCalls,1);
+  let resolve;
+  ui.context.fetch = () => new Promise(done => { resolve = done; });
+  const pending = vm.runInContext("lookup('9789862342503')",ui.context);
+  ui.get('closeEntry').onclick();
+  resolve({ok:true,json:async () => ({title:'late',isbn:'9789862342503'})});
+  await pending;
+  assert.equal(ui.get('editor').hidden,true);
+  assert.equal(ui.get('journalIntro').hidden,false);
+});
+
+test('failed save and continue retains the form without restarting the camera', async () => {
+  const ui = setup(); await ui.ready; ui.failWrites();
+  await vm.runInContext("lookup('9789862942086',true)",ui.context);
+  ui.get('notes').value = '測試';
+  await ui.get('editor').listeners.submit({preventDefault(){},submitter:ui.get('saveNext')});
+  assert.equal(ui.get('editor').hidden,false);
+  assert.equal(ui.get('notes').value,'測試');
+  assert.match(ui.get('saveError').textContent,/尚未儲存/);
+  assert.equal(ui.get('saveNext').disabled,false);
+  assert.equal(ui.counts.mediaCalls,0);
+});

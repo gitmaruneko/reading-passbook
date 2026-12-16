@@ -49,7 +49,6 @@ dt{font-weight:650}
 #count{color:var(--brick);font-size:clamp(25px,2.4vw,38px)}
 #addBook{font-size:18px;letter-spacing:.06em;padding:12px 24px}
 #addBook:before{content:"＋";margin-right:.45em}
-#addBook[aria-expanded=true]:before{content:"−"}
 .recent{font-size:clamp(26px,2.4vw,38px);letter-spacing:.1em;gap:24px;margin:38px 0 28px}
 .recent:after{content:"";height:1px;flex:1;background:#838669}
 .panel{padding:24px 0;border-bottom:1px solid var(--rule);margin-bottom:20px}
@@ -98,9 +97,24 @@ button:hover{filter:brightness(.92)}
 .inputrow input{margin:0;min-width:0}
 .grid>*{flex:1;min-width:0}
 .listhead{justify-content:space-between;margin-bottom:14px}
-#camera{margin-top:12px}
+#entryPanel{padding-top:12px}
+.entry-heading,.scan-actions,#isbnSummary,.save-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.entry-heading{margin-bottom:10px}
+.entry-heading h3{margin:0}
+#closeEntry{width:44px;height:44px;padding:0;background:transparent;color:var(--ink);font-size:28px}
+.viewfinder{position:relative;overflow:hidden;border-radius:12px}
+.viewfinder::after{content:"";position:absolute;inset:28% 9%;border:2px solid #fffaf1;border-radius:8px;box-shadow:0 0 0 100vmax #241b1238;pointer-events:none}
+.scan-actions,#isbnSummary{margin-top:8px;font-size:14px;color:#526a58}
+.scan-actions button,#changeIsbn{font-size:14px;padding:10px 12px;min-height:44px}
+#camera{width:100%}
+#isbn{font-size:16px}
+.save-actions{margin:20px 0 10px}
+.save-actions button{flex:1;padding-inline:6px;white-space:normal}
+#saveError{color:var(--brick)}
+#journalView:has(#entryPanel:not([hidden])) #rateNote{display:none}
+#journalView:has(#entryPanel:not([hidden])) #status{max-width:680px;margin-inline:auto;font-size:14px}
 #status{margin-top:12px;color:#526a58}
-video{width:100%;height:180px;object-fit:cover;background:#17251e;border-radius:12px;margin-top:12px}
+video{display:block;width:100%;height:clamp(150px,32dvh,300px);object-fit:cover;background:#17251e}
 #editor{border-top:1px solid #dedbcf;margin-top:20px;padding-top:20px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .actions button{font-size:13px;padding:7px 12px}

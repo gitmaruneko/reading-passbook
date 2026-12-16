@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261216-13"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261216-14"></head>
 <body>
 <header>
 <nav aria-label="主要導覽">
@@ -22,7 +22,7 @@
 </header>
 <main>
 <div id="journalView">
-<section class="intro">
+<section class="intro" id="journalIntro">
 <h2>閱讀累積</h2>
 <svg class="sprig" viewBox="0 0 380 154" aria-hidden="true" fill="none">
 <defs>
@@ -51,7 +51,7 @@
 <form id="connectForm"><label for="accessCode">存取碼</label><div class="inputrow"><input id="accessCode" type="password" autocomplete="current-password" required><button id="connectButton" type="submit">連接資料庫</button></div></form>
 </section>
 <p id="connectionStatus" class="muted" role="status" aria-live="polite">正在連接資料庫…</p>
-<section class="ledger" aria-label="閱讀統計">
+<section id="journalLedger" class="ledger" aria-label="閱讀統計">
 <dl aria-live="polite">
 <div><dt>已讀書目</dt><dd><strong id="count"></strong> 本</dd></div>
 <div><dt>總資產</dt><dd id="priceTotal"></dd></div>
@@ -63,16 +63,25 @@
 <p class="rate-note muted" id="rateNote" hidden></p>
 <p id="status" role="status" aria-live="polite"></p>
 <section class="panel" id="entryPanel" hidden>
-<h3 id="entryTitle">新增書籍</h3><p class="muted">使用掃碼槍輸入，或開啟手機相機掃描條碼。</p>
+<div class="entry-heading">
+<h3 id="entryTitle">新增書籍</h3>
+<button id="closeEntry" type="button" aria-label="關閉表單">×</button>
+</div>
+<div id="scanTools">
+<div id="cameraArea" hidden>
+<div class="viewfinder"><video id="video" playsinline muted></video></div>
+<div class="scan-actions"><span>請對準書背 ISBN 條碼</span><button class="secondary" id="stop" type="button">停止掃描</button></div>
+</div>
+<button class="secondary" id="camera" type="button">開啟相機掃描</button>
 <form id="lookup"><label for="isbn">ISBN 條碼</label><div class="inputrow"><input id="isbn" autocomplete="off" placeholder="輸入或掃描 ISBN" required><button type="submit">查詢書籍</button></div></form>
-<button class="secondary" id="camera">開啟相機掃描</button>
-<div id="cameraArea" hidden><video id="video" playsinline muted></video><button class="secondary" id="stop">停止掃描</button></div>
 <div id="scanConfirm" hidden role="group" aria-labelledby="scanConfirmTitle">
 <h3 id="scanConfirmTitle">核對未完成的掃描</h3>
 <p class="muted">請比對書背印刷的 ISBN，可直接修正或重新掃描。穩定辨識成功時會自動查詢。</p>
 <label for="scannedIsbn">掃描到的 ISBN</label><input id="scannedIsbn" inputmode="numeric" autocomplete="off" maxlength="24" aria-describedby="scanConfirmTitle">
 <div class="actions"><button id="confirmScan" type="button">號碼正確，查詢書籍</button><button id="rescan" type="button" class="secondary">重新掃描</button></div>
 </div>
+</div>
+<div id="isbnSummary" hidden><span id="confirmedIsbn"></span><button type="button" id="changeIsbn" class="secondary">重新輸入</button></div>
 <form id="editor" hidden>
 <div class="edithead"><img id="cover" alt="書籍封面" hidden><div><h3>確認書籍資料</h3><p class="muted" id="source"></p></div></div>
 <div class="cover-controls"><label for="coverFile">封面照片（可拍照或選圖）</label><input id="coverFile" type="file" accept="image/*"><button id="findCover" type="button" class="secondary">重新找封面</button><p id="coverMessage" class="muted" aria-live="polite"></p></div>
@@ -93,10 +102,14 @@
 </fieldset>
 <label class="checkbox-field" for="library"><input id="library" type="checkbox">圖書館</label>
 <label>閱讀筆記<textarea id="notes" rows="3" placeholder="寫下心得或孩子的反應"></textarea></label>
-<button id="saveBook" type="submit" disabled>儲存至閱讀存摺</button>
+<div class="save-actions">
+<button id="saveNext" type="submit" disabled>儲存並繼續</button>
+<button id="saveBook" type="submit" class="secondary" disabled>儲存並完成</button>
+</div>
+<p id="saveError" role="alert"></p>
 </form>
 </section>
-<section class="collection">
+<section class="collection" id="recentBooks">
 <h3 class="recent">近期閱讀</h3>
 <ul id="list" class="book-list"></ul></section>
 </div>
@@ -134,5 +147,5 @@
 <p id="detailStatus" role="status" aria-live="polite"></p>
 <div class="actions"><button id="editBook" type="button">編輯紀錄</button><button id="deleteBook" type="button" class="secondary">刪除紀錄</button></div>
 </dialog>
-<script src="/app.js?v=20261216-13"></script>
+<script src="/app.js?v=20261216-14"></script>
 </body></html>
