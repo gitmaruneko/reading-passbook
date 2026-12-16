@@ -2,9 +2,39 @@
 
 支援 ISBN 掃碼槍、手動輸入與手機相機的閱讀紀錄網頁 APP。
 
+## 專案簡介
+
+個人使用的閱讀紀錄工具：掃描書背 ISBN 後自動查詢書目與封面，記錄閱讀狀態、筆記與價格，並在手機與電腦之間同步。
+
+### 主要功能
+
+- **多種輸入方式**：鍵盤式掃碼槍、手動輸入（ISBN-10／13），以及手機相機即時辨識 EAN-13 條碼（連續兩次相同讀值才採用，降低誤讀）。
+- **多來源書目查詢**：依序查詢三民網路書店、國家圖書館、Google Books 與 Open Library，逐筆核對 ISBN，區分「查無資料」與「額度用完／連線失敗」。
+- **封面處理**：自動補查並快取封面，也可拍照或選圖，在瀏覽器端縮圖後儲存。
+- **資料安全與同步**：多裝置共用同一份紀錄，以版本號避免併發編輯互相覆蓋；刪除標記防止舊資料復活；支援 JSON 完整備份、合併式匯入與 CSV 匯出。
+- **存取控制**：支援存取碼或 Google 登入（驗證 RS256 簽章、nonce 與允許的帳號），工作階段使用 HttpOnly Cookie，金鑰只存在伺服器端。
+
+### 技術架構
+
+| 層級 | 技術 |
+| --- | --- |
+| 前端 | 原生 HTML／CSS／JavaScript、ZXing（條碼辨識） |
+| 雲端後端 | Cloudflare Workers、D1（SQLite）、Web Crypto |
+| 本機後端 | Python 3.11+ 標準函式庫、SQLite |
+| 部署 | Wrangler、ngrok／Cloudflare Tunnel（本機模式）、Docker |
+| 測試 | `node --test`、Python `unittest` |
+
+### 安全說明
+
+正式環境的存取碼、工作階段金鑰與 API 金鑰皆以 Worker secret 或未追蹤的 `.dev.vars`／`data/` 保存，不納入版本控制。自行部署時請設定自己的 secret 與 D1 資料庫，不要沿用他人的設定。
+
+### 授權
+
+本專案以 [MIT License](LICENSE) 授權。隨附的 ZXing 依其原始授權（ZXing Browser 為 MIT、ZXing Library 為 Apache 2.0），見 `ZXING-BROWSER-LICENSE.txt` 與 `ZXING-LIBRARY-LICENSE.txt`。
+
 ## 雲端正式網站（Cloudflare）
 
-固定網址：**https://reading-passbook.your-account.workers.dev**。網站使用 Cloudflare Workers，資料使用獨立的 D1 資料庫；不需要執行 `python server.py`，電腦關機也能使用。開啟網址後輸入 `data/access-code.txt` 中的既有存取碼，請勿公開這個檔案。
+網址格式：`https://reading-passbook.<你的帳號>.workers.dev`（部署後由 Wrangler 顯示實際網址）。網站使用 Cloudflare Workers，資料使用獨立的 D1 資料庫；不需要執行 `python server.py`，電腦關機也能使用。開啟網址後輸入 `data/access-code.txt` 中的既有存取碼，請勿公開這個檔案。
 
 請用手機 Safari 或 Chrome 直接開啟上述 HTTPS 網址，允許相機權限。若之前拒絕過，需到瀏覽器的網站權限設定重新允許相機；換成 HTTPS 不會自動解除先前拒絕的權限。
 
@@ -27,7 +57,7 @@ npm run cloud:deploy
 
 本次部署檢查到電腦 SQLite 有 **0 筆閱讀紀錄、1 張封面快取**，該快取已搬到 D1。手機舊網址的瀏覽器紀錄不會因換網址而自動出現在雲端。
 
-- 電腦資料搬移：`python scripts/migrate_to_cloud.py https://reading-passbook.your-account.workers.dev`。工具以唯讀方式讀取原本 SQLite，搬移紀錄、自選封面、快取封面與刪除標記，保留來源檔案。重複執行不會重複新增，也不會覆寫已存在的雲端紀錄。
+- 電腦資料搬移：`python scripts/migrate_to_cloud.py https://reading-passbook.<你的帳號>.workers.dev`。工具以唯讀方式讀取原本 SQLite，搬移紀錄、自選封面、快取封面與刪除標記，保留來源檔案。重複執行不會重複新增，也不會覆寫已存在的雲端紀錄。
 - 手機資料搬移：在仍可開啟的舊網址更新版頁面，使用「下載這部手機的舊紀錄」（舊版 localStorage）或「下載資料備份」，再到新網址連接後按「匯入 JSON 備份」。瀏覽器隔離不同網址的資料；若舊臨時網址已無法開啟，新網址無法直接讀取它的 localStorage，請先保留手機網站資料與既有備份。
 - 雲端完整備份：按「下載資料備份」取得 JSON，包含紀錄、封面及刪除標記；「匯入 JSON 備份」採合併方式，不覆寫已存在紀錄，也不復活已刪除紀錄。CSV 為額外的表格匯出，並非正式儲存來源。
 - 本機 SQLite 也可先轉成 JSON：`python scripts/migrate_to_cloud.py --export data/library-backup.json`。輸出檔若已存在會拒絕覆寫。
