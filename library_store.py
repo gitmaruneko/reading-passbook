@@ -70,15 +70,20 @@ def validate_record(value, record_id=None):
         raise ValueError('Invalid record ID')
     cover = record['cover']
     if cover.startswith('data:'):
-        match = re.fullmatch(r'data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)', cover)
+        match = re.fullmatch(r'data:(image/(?:jpeg|png|webp|\*));base64,([A-Za-z0-9+/=]+)', cover)
         if not match:
             raise ValueError('Unsupported cover image')
         try:
             body = base64.b64decode(match[2], validate=True)
         except ValueError as error:
             raise ValueError('Invalid cover image') from error
-        if len(body) > 1024 * 1024 or image_type(body) != match[1]:
-            raise ValueError('Invalid or oversized cover image')
+        if len(body) > 1024 * 1024:
+            raise ValueError('Cover image exceeds 1 MiB')
+        mime = image_type(body)
+        if not mime or match[1] not in ('image/*', mime):
+            raise ValueError('Invalid cover image')
+        if match[1] == 'image/*':
+            record['cover'] = f'data:{mime};base64,{match[2]}'
     elif cover and not (cover.startswith(('https://', 'http://')) or re.fullmatch(r'/api/cover\?isbn=(?:97[89]\d{10}|\d{9}[\dX])', cover)):
         raise ValueError('Invalid cover URL')
     return record

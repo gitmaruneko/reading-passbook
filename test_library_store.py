@@ -101,8 +101,14 @@ class StoreTests(unittest.TestCase):
         reopened = LibraryStore(self.temporary.name)
         self.assertEqual(reopened.list_records()[0]['cover'], cover)
 
+    def test_ncl_wildcard_cover_is_saved_with_its_detected_type(self):
+        jpeg = base64.b64encode(b'\xff\xd8\xff\xe0').decode()
+        self.store.save(dict(BOOK, cover='data:image/*;base64,' + jpeg))
+        self.assertEqual(self.store.list_records()[0]['cover'], 'data:image/jpeg;base64,' + jpeg)
+
     def test_svg_and_mislabeled_image_uploads_are_rejected(self):
-        for cover in ('data:image/svg+xml;base64,PHN2Zz4=', 'data:image/jpeg;base64,PGh0bWw+'):
+        for cover in ('data:image/svg+xml;base64,PHN2Zz4=', 'data:image/jpeg;base64,PGh0bWw+',
+                      'data:image/*;base64,PHN2Zz4=', 'data:image/png;base64,/9j/4A=='):
             with self.assertRaises(ValueError):
                 self.store.save(dict(BOOK, cover=cover))
         self.assertEqual(self.store.list_records(), [])

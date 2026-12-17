@@ -14,6 +14,17 @@ test('category and reader validation preserves legacy records and rejects unsupp
   assert.throws(() => validateRecord({...book,readers:['別人']}));
 });
 
+test('NCL wildcard covers are saved with their detected type without bypassing image checks', () => {
+  const book = {isbn:'9789864597321',title:'Book'};
+  const jpeg = Buffer.from([255,216,255,224]).toString('base64');
+  const cover = `data:image/*;base64,${jpeg}`;
+  assert.equal(validateRecord({...book,cover}).cover,`data:image/jpeg;base64,${jpeg}`);
+  assert.throws(() => validateRecord({...book,cover:'data:image/*;base64,PHN2Zz4='}), /封面圖片格式/);
+  assert.throws(() => validateRecord({...book,cover:`data:image/png;base64,${jpeg}`}), /封面圖片格式/);
+  const oversized = Buffer.alloc(1024 * 1024 + 1, Buffer.from([255,216,255]));
+  assert.throws(() => validateRecord({...book,cover:'data:image/*;base64,' + oversized.toString('base64')}), /超過 1 MiB/);
+});
+
 test('Sanmin verifies the product ISBN and uses list price instead of sale price', async t => {
   const product = `<script type="application/ld+json">${JSON.stringify({
     '@type':'Book',isbn:'9789865730918',name:'戰爭來的那一天',author:[{name:'作者'}],

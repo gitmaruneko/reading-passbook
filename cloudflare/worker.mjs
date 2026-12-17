@@ -50,10 +50,15 @@ export function validateRecord(value, id) {
   }
   book.readers = ['我','孩子'].filter(reader => (value.readers || []).includes(reader));
   if (book.cover.startsWith('data:')) {
-    const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(book.cover);
+    const match = /^data:(image\/(?:jpeg|png|webp|\*));base64,([A-Za-z0-9+/=]+)$/.exec(book.cover);
+    if (!match) throw error('封面圖片格式不正確');
     let bytes;
-    try { bytes = match && fromBase64(match[2]); } catch {}
-    if (!bytes || bytes.length > 1024 * 1024 || imageType(bytes) !== match[1]) throw error('封面圖片無效或太大');
+    try { bytes = fromBase64(match[2]); } catch { throw error('封面圖片資料無效'); }
+    if (bytes.length > 1024 * 1024) throw error('封面圖片超過 1 MiB');
+    const mime = imageType(bytes);
+    if (!mime || (match[1] !== 'image/*' && match[1] !== mime)) throw error('封面圖片格式不正確');
+    // NCL sometimes labels inline covers as image/*.
+    if (match[1] === 'image/*') book.cover = `data:${mime};base64,${match[2]}`;
   } else if (book.cover && !/^https?:\/\//.test(book.cover) && !/^\/api\/cover\?isbn=(?:97[89]\d{10}|\d{9}[\dX])$/.test(book.cover)) throw error('封面網址不正確');
   return book;
 }
