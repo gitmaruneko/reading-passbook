@@ -31,11 +31,20 @@ function recommendCategory(book,rules) {
 }
 const categoryInputs = {};
 function selectCategory(key,value) {
+  $(key+'Select').value = value || '';
   for (const input of categoryInputs[key]) input.checked = input.value === value;
   $(key+'Hint').hidden = Boolean(value);
 }
 for (const {key,checkbox,rules} of classifications) {
+  const select = $(key+'Select');
+  select.onchange = () => {
+    selectCategory(key,select.value);
+    changedCategories.add(key);
+  };
   categoryInputs[key] = categoryNames(rules).map(name => {
+    const option = document.createElement('option');
+    option.value = option.textContent = name;
+    select.append(option);
     const label = document.createElement('label');
     label.className = 'checkbox-field';
     const input = document.createElement('input');
@@ -52,7 +61,7 @@ for (const {key,checkbox,rules} of classifications) {
     $(key).append(label);
     return input;
   });
-  $(checkbox).addEventListener('change',() => { $(key+'Field').hidden = !$(checkbox).checked; });
+  $(checkbox).addEventListener('change',() => { $(key+'Field').hidden = $(key+'Select').disabled = !$(checkbox).checked; });
 }
 const storageKey = 'reading-passbook-v1';
 let records = [], legacyRecords = [], sessionVersion = 0;
@@ -71,6 +80,7 @@ function status(message) { $('status').textContent = message; }
 let saving = false, cameraEntry = false;
 function updateSaveButtons() {
   $('saveBook').disabled = $('saveNext').disabled = saving || coverLoading || !databaseConnected;
+  $('deleteBook').disabled = $('closeBook').disabled = saving;
   $('closeEntry').disabled = $('changeIsbn').disabled = saving;
   for (const id of ['takeCover','chooseCover','findCover']) $(id).disabled = saving || coverLoading;
   for (const name of ['isbn','title','manual']) $(name+'Mode').disabled = saving;
@@ -174,7 +184,16 @@ function setEntryOpen(open) {
   }
   if (open || !editPosition) window.scrollTo?.(0,0);
 }
+function returnEditor() {
+  if (!$('bookDialog').open) return;
+  $('bookDialog').close();
+  $('coverPicker').open = false;
+  $('entryHead').prepend($('cover'));
+  $('entryHead').after($('coverControls'));
+  $('entryPanel').append($('editor'));
+}
 function finishEntry(message = '') {
+  returnEditor();
   const position = editPosition;
   setEntryOpen(false);
   editPosition = null;
@@ -243,13 +262,10 @@ function clearLibrary() {
   $('cover').onload = $('cover').onerror = null;
   $('cover').removeAttribute('src');
   $('cover').hidden = true;
-  $('bookDetailCover').replaceChildren();
-  $('bookDetailFields').replaceChildren();
-  $('bookDetailTitle').textContent = '';
+  returnEditor();
   $('duplicateList').replaceChildren();
-  $('bookDialog').close();
   $('duplicateDialog').close();
-  $('editBook').onclick = $('deleteBook').onclick = $('addDuplicate').onclick = null;
+  $('deleteBook').onclick = $('addDuplicate').onclick = null;
   $('editor').reset();
   $('editor').hidden = $('logout').hidden = $('downloadLegacy').hidden = true;
   updateSaveButtons();
@@ -618,23 +634,25 @@ function updateOptions() {
   $('penField').hidden = digital;
 }
 function applyOptions(options) {
+  $('editOrigin').value = originOf(options);
+  $('editFormat').value = options.format || '實體書';
   $('ebook').checked = options.format === '電子書';
   $('library').checked = originOf(options) === '圖書館';
-  libraryChanged = false;
   $('pen').checked = options.pen === true;
   $('platform').value = options.platform || '';
   $('readerMe').checked = (options.readers || []).includes('我');
   $('readerChild').checked = (options.readers || []).includes('孩子');
-  for (const {key,checkbox} of classifications) $(key+'Field').hidden = !$(checkbox).checked;
   updateOptions();
 }
 function rememberOptions(options) {
   preferences = options;
   try { localStorage.setItem(preferenceKey,JSON.stringify(options)); } catch {}
 }
-let libraryChanged = false;
 $('ebook').onchange = updateOptions;
-$('library').onchange = () => { libraryChanged = true; };
+$('editFormat').onchange = () => {
+  $('ebook').checked = $('editFormat').value === '電子書';
+  updateOptions();
+};
 $('title').oninput = () => {
   if (editingId || mode !== 'manual') return;
   for (const {key,rules} of classifications) {
@@ -671,7 +689,7 @@ function fill(book) {
   }
   $('currency').value = currency;
   for (const {key,checkbox,rules} of classifications) {
-    $(key+'Field').hidden = !$(checkbox).checked;
+    $(key+'Field').hidden = $(key+'Select').disabled = !$(checkbox).checked;
     const saved = editingId || book[key] || book[key+'At'];
     selectCategory(key,saved ? book[key] : recommendCategory(book,rules));
   }
@@ -691,11 +709,11 @@ function fill(book) {
   $('isbnSummary').hidden = Boolean(editingId) || mode === 'manual';
   $('changeIsbn').textContent = mode === 'title' ? '重選版本' : '重新輸入';
   $('saveBook').className = editingId ? '' : 'secondary';
-  $('saveBook').textContent = editingId ? '儲存修改' : '儲存並完成';
+  $('saveBook').textContent = editingId ? '儲存' : '儲存並完成';
   $('confirmedIsbn').textContent = activeIsbn ? 'ISBN ' + activeIsbn : '無 ISBN';
   $('saveError').textContent = '';
   $('editor').hidden = false;
-  window.scrollTo?.(0,0);
+  if (!editingId) window.scrollTo?.(0,0);
 }
 function isbnKey(value) {
   const isbn = normalize(String(value || ''));
@@ -807,16 +825,14 @@ $('editor').addEventListener('submit', async e => {
   const book = {isbn, cover, source: activeSource, source_url: activeSourceUrl};
   if (editingId) { book.id = editingId; book.revision = editingRevision; }
   fields.forEach(k => book[k] = $(k).value.trim());
-  book.library = $('library').checked;
-  book.origin = book.library ? '圖書館' : '自購';
+  book.origin = editingId ? $('editOrigin').value : $('library').checked ? '圖書館' : '自購';
+  book.library = book.origin === '圖書館';
   book.format = $('ebook').checked ? '電子書' : '實體書';
   book.platform = book.format === '電子書' ? $('platform').value : '';
   book.pen = book.format === '實體書' && $('pen').checked;
   book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
   const original = records.find(r => r.id === editingId);
   if (original) {
-    // Editing unrelated fields must not silently turn legacy unknowns or gifts into purchases.
-    if (!libraryChanged && !book.library && !original.library) book.origin = originOf(original);
     // Preserve the retired book type only when editing an existing record.
     if (original.category) book.category = original.category;
     if (book.currency === currencyCode(original.currency)) book.currency = original.currency;
@@ -1146,49 +1162,39 @@ function thumbnail(book) {
 }
 function openBook(id,position = null) {
   const book = records.find(item => item.id === id);
-  if (!book) return;
-  $('bookDetailTitle').textContent = book.title || '未命名書籍';
-  $('bookDetailCover').replaceChildren(thumbnail(book));
-  const details = $('bookDetailFields'); details.replaceChildren();
-  [['作者', book.authors], ['出版社', book.publisher], ['出版日期', book.date], ['ISBN', book.isbn],
-    ['閱讀狀態',unfinished(book) ? '尚未讀完' : book.reading], ['讀完日期',book.finishedDate],
-    ['定價', priceLabel(book)], ['書籍來源',originOf(book)], ['書籍形式',book.format || '實體書'],
-    book.format === '電子書' ? ['電子書平台',book.platform] : ['支援點讀筆',book.pen ? '是' : '否'],
-    ['筆記', book.notes]].forEach(([label, value]) => {
-    const term = document.createElement('dt'); term.textContent = label;
-    const content = document.createElement('dd'); content.textContent = value || '未填寫'; details.append(term, content);
-  });
-  [['成人分類',book.adultCategory || '未分類'],['兒童分類',book.childCategory || '未分類'],['閱讀者',(book.readers || []).join('、') || '未指定']].forEach(([label,value]) => {
-    const term = document.createElement('dt'); term.textContent = label;
-    const content = document.createElement('dd'); content.textContent = value; details.append(term,content);
-  });
-  $('editBook').onclick = () => {
-    if (!databaseConnected) { status('請先連接資料庫再編輯。'); return; }
-    editPosition = position;
-    $('bookDialog').close(); stopCamera(); showJournal(); $('scanConfirm').hidden = true;
-    editingId = book.id; editingRevision = book.revision; fill(book); $('source').textContent = book.isbn ? '編輯 ISBN ' + book.isbn : '編輯手動書目';
-    setEntryOpen(true);
-    $('title').focus();
-    $('editor').scrollIntoView({behavior:'smooth'});
-  };
+  if (!book || !databaseConnected || saving) return;
+  if (!$('entryPanel').hidden && !$('editor').hidden && !confirm('正在新增的書尚未儲存。要放棄新增並開啟這筆書籍資料嗎？')) return;
+  stopCamera();
+  editPosition = position;
+  editingId = book.id;
+  editingRevision = book.revision;
+  $('bookDialog').append($('editor'));
+  $('coverSummary').append($('cover'));
+  $('coverPicker').append($('coverControls'));
+  fill(book);
   $('deleteBook').onclick = async () => {
     if (!databaseConnected) return;
     if (!confirm('確定刪除這筆閱讀紀錄？')) return;
-    $('deleteBook').disabled = true;
+    saving = true;
+    updateSaveButtons();
     try {
       await api('/api/records/' + encodeURIComponent(book.id), {method:'DELETE', body:JSON.stringify({revision:book.revision})});
       records = records.filter(item => item.id !== book.id);
-      $('bookDialog').close(); render(); collectionStatus('已從資料庫刪除閱讀紀錄。');
-    } catch (error) { $('detailStatus').textContent = error.message; }
-    finally { $('deleteBook').disabled = false; }
-  };
-  $('detailStatus').textContent = '';
-  $('closeBook').onclick = () => {
-    $('bookDialog').close();
-    if (position) restoreBookPosition(position);
+      render();
+      finishEntry('已從資料庫刪除閱讀紀錄。');
+    } catch (error) { $('saveError').textContent = error.message; }
+    finally { saving = false; updateSaveButtons(); }
   };
   $('bookDialog').showModal();
 }
+$('closeBook').onclick = closeEntry;
+$('bookDialog').addEventListener('click',event => {
+  if (!$('coverPicker').contains(event.target)) $('coverPicker').open = false;
+});
+$('bookDialog').addEventListener('cancel',event => {
+  event.preventDefault();
+  closeEntry();
+});
 
 $('backup').onclick = async () => {
   try {

@@ -38,7 +38,7 @@ function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], 
       replaceChildren(...items) { this.children = []; this.append(...items); },
       setAttribute(name, value) { this.attributes[name] = value; },
       removeAttribute(name) { delete this.attributes[name]; delete this[name]; },
-      reset() {},
+      reset() {}, prepend(item) { this.children.unshift(item); }, after() {},
       remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(item => item !== this); },
       showModal() { this.open = true; }, close() { this.open = false; }, scrollIntoView() {},
       play: async () => {}, focus() { document.activeElement = this; },
@@ -343,7 +343,6 @@ test('Taipei completion, continuous entry, shelf search and yearly reader totals
   assert.equal(get('readingYear').value,'1970');
   assert.equal(get('annualList').children.length,0);
   get('list').children[0].children[0].onclick();
-  get('editBook').onclick();
   assert.equal(get('finishedDate').value,'');
   get('title').value = '舊書';
   await save();
@@ -375,7 +374,6 @@ test('Taipei completion, continuous entry, shelf search and yearly reader totals
   search('978-986 5730-91-8');
   assert.equal(get('shelfList').children.length,1);
   get('shelfList').children[0].children[0].onclick();
-  get('editBook').onclick();
   ui.advance(86400000);
   get('unfinished').checked = false;
   get('unfinished').onchange();
@@ -395,7 +393,6 @@ test('Taipei completion, continuous entry, shelf search and yearly reader totals
   get('filterChild').onclick();
   assert.equal(get('annualList').children.length,1);
   get('annualList').children[0].children[0].onclick();
-  get('editBook').onclick();
   toggleCategory(ui,'childCategory','故事');
   await save();
   assert.equal(ui.storedRecords()[0].finishedDate,'2025-12-31');
@@ -413,7 +410,7 @@ test('camera detects an existing book and opens the correct original without que
   assert.match(contentText(row),/爸爸成為爸爸的一天.*孩子/);
   row.children[2].onclick();
   assert.equal(ui.get('bookDialog').open,true);
-  assert.equal(ui.get('bookDetailTitle').textContent,exampleBook.title);
+  assert.equal(ui.get('title').value,exampleBook.title);
   assert.equal(ui.storedRecords().length,1);
 });
 
@@ -467,8 +464,8 @@ test('both lists show cover, title, publication date, readers and price in the s
   assert.equal(ui.get('bookDialog').open, false);
   button.onclick();
   assert.equal(ui.get('bookDialog').open, true);
-  assert.match(contentText(ui.get('bookDetailFields')), /長野英子/);
-  assert.match(contentText(ui.get('bookDetailFields')), /詳細筆記只在點開後顯示/);
+  assert.match(ui.get('authors').value, /長野英子/);
+  assert.match(ui.get('notes').value, /詳細筆記只在點開後顯示/);
   ui.get('closeBook').onclick();
   assert.equal(ui.get('bookDialog').open, false);
 });
@@ -491,14 +488,17 @@ test('editing from the detail dialog updates the existing record', async () => {
   const ui = setup({savedRecords: [exampleBook]});
   await ui.ready;
   ui.get('list').children[0].children[0].onclick();
-  ui.get('editBook').onclick();
-  assert.equal(ui.get('bookDialog').open, false);
+  assert.equal(ui.get('bookDialog').open, true);
   assert.equal(ui.get('editor').hidden, false);
   assert.equal(ui.get('title').value, exampleBook.title);
   assert.equal(ui.get('entryTitle').textContent,'編輯');
-  assert.equal(ui.get('saveBook').textContent,'儲存修改');
+  assert.equal(ui.get('saveBook').textContent,'儲存');
   assert.equal(ui.get('saveBook').className,'');
   assert.equal(ui.get('saveBook').disabled,false);
+  assert.equal(ui.get('editor').parentNode,ui.get('bookDialog'));
+  ui.get('editFormat').value = '電子書';
+  ui.get('editFormat').onchange();
+  ui.get('platform').value = 'Kobo';
   ui.get('cover').onload();
   assert.equal(ui.get('coverMessage').textContent,'');
   ui.get('price').value = '300';
@@ -506,6 +506,9 @@ test('editing from the detail dialog updates the existing record', async () => {
   assert.equal(ui.storedRecords().length, 1);
   assert.equal(ui.storedRecords()[0].id, exampleBook.id);
   assert.equal(ui.storedRecords()[0].price, '300');
+  assert.equal(ui.storedRecords()[0].platform,'Kobo');
+  assert.equal(ui.get('bookDialog').open,false);
+  assert.equal(ui.get('editor').parentNode,ui.get('entryPanel'));
   assert.match(contentText(ui.get('list')), /NT\$ 300/);
 });
 
@@ -586,7 +589,7 @@ test('price totals recalculate after editing reader and price fields, deleting a
   await ui.ready;
   assert.equal(ui.get('myPriceTotal').textContent,'NT$ 350');
   assert.equal(ui.get('childPriceTotal').textContent,'NT$ 350');
-  ui.get('list').children[0].children[0].onclick(); ui.get('editBook').onclick();
+  ui.get('list').children[0].children[0].onclick();
   ui.get('price').value = '120.50'; ui.get('readerChild').checked = true;
   await ui.get('editor').listeners.submit({preventDefault() {}});
   assert.equal(ui.get('myPriceTotal').textContent,'NT$ 121');
@@ -610,7 +613,7 @@ test('a connection error remains visible after hiding the successful connection 
 test('failed saves preserve the form and do not change stored records', async () => {
   const ui = setup({savedRecords:[exampleBook]});
   await ui.ready;
-  ui.get('list').children[0].children[0].onclick(); ui.get('editBook').onclick();
+  ui.get('list').children[0].children[0].onclick();
   ui.get('notes').value = '尚未儲存的內容'; ui.failWrites();
   await ui.get('editor').listeners.submit({preventDefault() {}});
   assert.equal(ui.get('editor').hidden, false);
@@ -671,13 +674,18 @@ test('editing from bookshelf saves category and both readers and updates the fil
   ui.get('filterChild').onclick();
   ui.get('categoryStats').children[0].children.find(b => b.textContent.startsWith('故事')).onclick();
   ui.get('shelfList').children[0].children[0].onclick();
-  assert.doesNotMatch(contentText(ui.get('bookDetailFields')),/書籍類型|繪本/);
-  assert.match(contentText(ui.get('bookDetailFields')),/故事/);
-  ui.get('editBook').onclick();
-  assert.equal(ui.get('journalView').hidden,false);
+  assert.equal(ui.get('bookDialog').open,true);
+  assert.match(ui.get('childCategorySelect').value,/故事/);
+
+  assert.equal(ui.get('journalView').hidden,true);
   assert.equal(checkedCategory(ui,'childCategory'),'故事');
   assert.equal(ui.get('readerMe').checked,false); assert.equal(ui.get('readerChild').checked,true);
-  toggleCategory(ui,'childCategory','知識'); toggleCategory(ui,'adultCategory','自然'); ui.get('readerMe').checked = true;
+  ui.get('childCategorySelect').value = '知識';
+  ui.get('childCategorySelect').onchange();
+  ui.get('readerMe').checked = true;
+  ui.get('readerMe').listeners.change();
+  ui.get('adultCategorySelect').value = '自然';
+  ui.get('adultCategorySelect').onchange();
   await ui.get('editor').listeners.submit({preventDefault(){}});
   assert.equal(ui.storedRecords()[0].category,'繪本');
   assert.equal(ui.storedRecords()[0].childCategory,'知識');
@@ -692,10 +700,9 @@ test('closing or saving edits restores the clicked book in its original list',as
     await ui.ready;
     if (listId === 'shelfList') ui.get('openBookshelf').onclick();
     const row = () => ui.get(listId).children[1].children[0];
-    for (const action of ['closeBook','closeEntry','save']) {
+    for (const action of ['closeBook','save']) {
       row().top = 215;
       row().onclick();
-      if (action !== 'closeBook') ui.get('editBook').onclick();
       row().top = 590;
       if (action === 'save') await ui.get('editor').listeners.submit({preventDefault(){}});
       else ui.get(action).onclick();
@@ -730,11 +737,10 @@ test('Google sign-in replaces the code form, loads records and supports logout',
   assert.match(contentText(ui.get('list')),/爸爸成為爸爸的一天/);
   assert.equal(ui.get('logout').hidden,false);
   ui.get('list').children[0].children[0].onclick();
-  ui.get('editBook').onclick();
   assert.equal(ui.get('cover').src,exampleBook.cover);
   await ui.get('logout').onclick();
   assert.equal(ui.get('cover').src,undefined);
-  assert.equal(ui.get('bookDetailCover').children.length,0);
+  assert.equal(ui.get('bookDialog').open,false);
   assert.equal(ui.get('downloadLegacy').hidden,true);
   assert.equal(ui.get('myPriceTotal').textContent,'NT$ 0');
   assert.equal(ui.get('childPriceTotal').textContent,'NT$ 0');
@@ -786,8 +792,7 @@ test('journal counts every record regardless of previous status and exposes sour
   assert.equal(ui.get('entryPanel').hidden,true);
   assert.equal(ui.get('cameraArea').hidden,true);
   ui.get('list').children[0].children[0].onclick();
-  ui.get('editBook').onclick();
-  assert.equal(ui.get('entryPanel').hidden,false);
+  assert.equal(ui.get('bookDialog').open,true);
 });
 
 test('lookup recommends categories independently without selecting a reader', async () => {
@@ -820,7 +825,7 @@ test('rescan prefers each reader’s latest correction, including edits to older
   ]});
   await ui.ready;
   vm.runInContext("openBook('book-1')",ui.context);
-  ui.get('editBook').onclick();
+
   assert.equal(checkedCategory(ui,'adultCategory'),'');
   toggleCategory(ui,'adultCategory','其他');
   await ui.get('editor').listeners.submit({preventDefault(){}});
@@ -984,7 +989,6 @@ test('manual entry remembers successful settings only and supports ISBN-free edi
   assert.equal(checkedCategory(ui,'childCategory'),'');
   assert.equal(ui.storedRecords()[0].origin,'自購');
   ui.get('list').children[0].children[0].onclick();
-  ui.get('editBook').onclick();
   ui.get('title').value = '新書名';
   await ui.get('editor').listeners.submit({preventDefault(){}});
   assert.equal(ui.storedRecords().length,1);
@@ -998,17 +1002,13 @@ test('editing a legacy book preserves unknown ownership until library is explici
   await ui.ready;
   const edit = () => {
     ui.get('list').children[0].children[0].onclick();
-    ui.get('editBook').onclick();
   };
   edit();
   ui.get('notes').value = '更新';
   await ui.get('editor').listeners.submit({preventDefault(){}});
   assert.equal(ui.storedRecords()[0].origin,'未指定');
   edit();
-  ui.get('library').checked = true;
-  ui.get('library').onchange();
-  ui.get('library').checked = false;
-  ui.get('library').onchange();
+  ui.get('editOrigin').value = '自購';
   await ui.get('editor').listeners.submit({preventDefault(){}});
   assert.equal(ui.storedRecords()[0].origin,'自購');
 });
@@ -1025,7 +1025,6 @@ test('title selection keeps the chosen edition and clears unrelated options',asy
   assert.equal(ui.get('penField').hidden,true);
   assert.equal(checkedCategory(ui,'childCategory'),'知識');
   ui.get('library').checked = true;
-  ui.get('library').onchange();
   ui.get('platform').value = 'Kobo';
   await ui.get('editor').listeners.submit({preventDefault(){},submitter:ui.get('saveNext')});
   const b = ui.storedRecords()[0];
@@ -1042,9 +1041,7 @@ test('library marker keeps list price in family, reader, category and format tot
   const ui = setup({initialRemoteRecords:[{...exampleBook,readers:['我','孩子'],childCategory:'故事'}]});
   await ui.ready;
   ui.get('list').children[0].children[0].onclick();
-  ui.get('editBook').onclick();
-  ui.get('library').checked = true;
-  ui.get('library').onchange();
+  ui.get('editOrigin').value = '圖書館';
   assert.equal(ui.get('price').value,'350');
   await ui.get('editor').listeners.submit({preventDefault(){}});
   await ui.get('refreshRecords').onclick();
@@ -1071,7 +1068,7 @@ test('family totals use edition identity, combined filters retain matching histo
   assert.equal(ui.get('physicalTotal').textContent,'2 本 · NT$ 370');
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
   ui.get('list').children[0].children[0].onclick();
-  assert.doesNotMatch(contentText(ui.get('bookDetailFields')),/實付金額|280/);
+  assert.doesNotMatch(contentText(ui.get('bookDialog')),/實付金額|280/);
   ui.get('closeBook').onclick();
   assert.equal(ui.get('penTotal').textContent,'1 本');
   ui.get('filterTopic').value = 'childCategory:故事';

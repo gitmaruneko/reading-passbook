@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-7"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-8"></head>
 <body>
 <header>
 <nav aria-label="主要導覽">
@@ -92,8 +92,8 @@
 </div>
 <div id="isbnSummary" hidden><span id="confirmedIsbn"></span><button type="button" id="changeIsbn" class="secondary">重新輸入</button></div>
 <form id="editor" hidden>
-<div class="edithead"><img id="cover" alt="書籍封面" hidden><div><h3>確認書籍資料</h3><p class="muted" id="source"></p></div></div>
-<div class="cover-controls">
+<div class="edithead" id="entryHead"><img id="cover" alt="書籍封面" hidden><div><h3>確認書籍資料</h3><p class="muted" id="source"></p></div></div>
+<div class="cover-controls" id="coverControls">
 <div class="actions">
 <button id="takeCover" type="button">拍攝封面</button>
 <button id="chooseCover" type="button" class="secondary">選擇檔案</button>
@@ -103,7 +103,8 @@
 <input id="coverFile" type="file" accept="image/*" hidden>
 <p id="coverMessage" class="muted" aria-live="polite"></p>
 </div>
-<label>書名<input id="title" required></label>
+<details id="coverPicker"><summary id="coverSummary" aria-label="更換書籍封面"><span>封面</span></summary></details>
+<label class="title-field">書名<input id="title" required></label>
 <div class="completion">
 <label class="checkbox-field"><input id="unfinished" type="checkbox">尚未讀完</label>
 <label id="finishedField">讀完日期<input id="finishedDate" type="date" min="0001-01-01" max="9999-12-31"></label>
@@ -113,13 +114,15 @@
 <label>出版社<input id="publisher"></label>
 <label>出版日期<input id="date" placeholder="例如 2024"></label>
 <div class="grid"><label>定價<input id="price" type="number" min="0" step="0.01" placeholder="未提供可自行填寫"></label><label>幣別<select id="currency"><option>TWD</option><option>USD</option><option value="CNY">CNY（人民幣）</option><option>JPY</option><option>HKD</option></select></label></div>
+<label class="detail-option">書籍來源<select id="editOrigin"><option>自購</option><option>圖書館</option><option>贈書</option><option>其他</option><option>未指定</option></select></label>
+<label class="detail-option">書籍形式<select id="editFormat"><option>實體書</option><option>電子書</option></select></label>
 <div class="book-options" role="group" aria-label="書籍選項">
 <label class="checkbox-field"><input id="library" type="checkbox">圖書館</label>
 <label class="checkbox-field"><input id="ebook" type="checkbox">電子書</label>
 <label class="checkbox-field" id="penField"><input id="pen" type="checkbox">點讀筆</label>
 </div>
 <label id="platformField" hidden>電子書平台<select id="platform"><option value="">未指定</option><option>Kobo</option><option>博客來</option><option>Google Play 圖書</option></select></label>
-<fieldset class="reader-options"><legend>閱讀者（可複選）</legend><label class="checkbox-field"><input id="readerMe" type="checkbox">我</label><label class="checkbox-field"><input id="readerChild" type="checkbox">孩子</label></fieldset>
+<fieldset class="reader-options"><legend>閱讀者（可複選）</legend><label class="checkbox-field"><input id="readerMe" type="checkbox">我</label><select id="adultCategorySelect" aria-label="我的分類"><option value="">未分類</option></select><label class="checkbox-field"><input id="readerChild" type="checkbox">孩子</label><select id="childCategorySelect" aria-label="孩子的分類"><option value="">未分類</option></select></fieldset>
 <p class="muted">勾選閱讀者後，每人可選一項分類。再點一次可取消。</p>
 <fieldset class="category-field" id="adultCategoryField" hidden>
 <legend>成人分類 <span id="adultCategoryHint">請選擇分類</span></legend>
@@ -129,8 +132,9 @@
 <legend>兒童分類 <span id="childCategoryHint">請選擇分類</span></legend>
 <div class="category-options" id="childCategory"></div>
 </fieldset>
-<label>閱讀筆記<textarea id="notes" rows="3" placeholder="寫下心得或孩子的反應"></textarea></label>
+<label class="notes-field">閱讀筆記<textarea id="notes" rows="3" placeholder="寫下心得或孩子的反應"></textarea></label>
 <div class="save-actions">
+<button id="deleteBook" type="button" class="secondary">刪除</button>
 <button id="saveNext" type="submit" disabled>儲存並繼續</button>
 <button id="saveBook" type="submit" class="secondary" disabled>儲存並完成</button>
 </div>
@@ -208,12 +212,8 @@
 <ul id="duplicateList"></ul>
 <div class="actions"><button id="addDuplicate" class="secondary" type="button">仍要新增</button><button id="cancelDuplicate" class="secondary" type="button">取消</button></div>
 </dialog>
-<dialog id="bookDialog" aria-labelledby="bookDetailTitle">
-<div class="dialog-heading"><h2>書籍詳細資料</h2><button id="closeBook" type="button" class="secondary" aria-label="關閉書籍詳細資料">關閉</button></div>
-<div class="book-detail-heading"><div id="bookDetailCover"></div><h3 id="bookDetailTitle"></h3></div>
-<dl id="bookDetailFields"></dl>
-<p id="detailStatus" role="status" aria-live="polite"></p>
-<div class="actions"><button id="editBook" type="button">編輯</button><button id="deleteBook" type="button" class="secondary">刪除</button></div>
+<dialog id="bookDialog" aria-labelledby="bookHeading">
+<div class="dialog-heading"><h2 id="bookHeading">書籍資料</h2><button id="closeBook" type="button" aria-label="關閉書籍資料" autofocus>×</button></div>
 </dialog>
-<script src="/app.js?v=20261219-7"></script>
+<script src="/app.js?v=20261219-8"></script>
 </body></html>
