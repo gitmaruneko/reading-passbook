@@ -1,5 +1,6 @@
 """Local reading log server. Run with python server.py."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import http.cookiejar
 import json
 import logging
@@ -56,9 +57,9 @@ def cover_image(isbn):
             pass
     return None
 
-def fetch(url):
+def fetch(url, timeout=12):
     req = urllib.request.Request(url, headers={'User-Agent': 'ReadingPassbook/1.0', 'Accept': 'application/json'})
-    with urllib.request.urlopen(req, timeout=12) as response:
+    with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -109,14 +110,16 @@ class NclPage(HTMLParser):
 def parse_ncl_record(content, isbn):
     page = NclPage(content)
     fields = {}
+    editions = []
     for row in page.rows:
-        if len(row) == 2 and row[0]['label'] in ('書名', '作者', '出版機構', '副書名', '副標題', '主題', '分類', '主題詞', '簡介', '內容簡介'):
+        if len(row) == 2 and row[0]['label'] in ('書名', '作者', '出版機構', '副書名', '副標題', '主題', '分類', '主題詞', '建議上架分類', '簡介', '內容簡介'):
             fields[row[0]['label']] = row[1]['text']
     for row in page.rows:
         cells = {cell['label']: cell for cell in row if cell['label']}
         binding = cells.get('ISBN(裝訂方式)', {}).get('text', '')
         identifiers = re.findall(r'97[89][\d-]{10,16}|\d[\d-]{8,12}[\dX]', binding)
-        if not any(canonical_isbn(value) == canonical_isbn(isbn) for value in identifiers):
+        number = next((canonical_isbn(i) for i in identifiers if re.fullmatch(r'97[89]\d{10}', canonical_isbn(i))), '')
+        if not number or (isbn and number != canonical_isbn(isbn)):
             continue
         if not fields.get('書名'):
             raise ValueError('NCL record layout changed: title missing')
@@ -130,19 +133,26 @@ def parse_ncl_record(content, isbn):
             date = f'{int(match[1]) + 1911}-{int(match[2]):02d}'
         price = re.fullmatch(r'NT\$\s*([\d,]+(?:\.\d+)?)', cells.get('定價', {}).get('text', ''))
         cover = cells.get('封面', {}).get('image', '')
-        return {'subtitle': fields.get('副書名') or fields.get('副標題', ''),
-                'subjects': [fields[k] for k in ('主題', '分類', '主題詞') if fields.get(k)],
+        book = {'subtitle': fields.get('副書名') or fields.get('副標題', ''),
+                'subjects': [fields[k] for k in ('主題', '分類', '主題詞', '建議上架分類') if fields.get(k)],
                 'description': fields.get('內容簡介') or fields.get('簡介', ''),
                 'title': title, 'authors': fields.get('作者', ''),
                 'publisher': fields.get('出版機構', ''), 'date': date,
                 'price': float(price[1].replace(',', '')) if price else '', 'currency': 'TWD',
                 'cover': urllib.parse.urljoin('https://isbn.ncl.edu.tw/NEW_ISBNNet/', cover) if cover and 'no_cover' not in cover else '',
                 'source': '國家圖書館',
-                'source_url': 'https://isbn.ncl.edu.tw/NEW_ISBNNet/H30_SearchBooks.php?' + urllib.parse.urlencode({'Pact': 'Search', 'Pval': canonical_isbn(isbn)})}
-    return {}
+                'source_url': 'https://isbn.ncl.edu.tw/NEW_ISBNNet/H30_SearchBooks.php?' + urllib.parse.urlencode({'Pact': 'Search', 'Pval': number})}
+        if re.search(r'EPUB|PDF|電子書|電子資源', binding, re.I):
+            book['format'] = '電子書'
+        elif re.search(r'平裝|精裝|線裝|硬頁', binding):
+            book['format'] = '實體書'
+        if isbn:
+            return book
+        editions.append(dict(book, isbn=number))
+    return {} if isbn else editions
 
 
-def lookup_ncl(isbn):
+def lookup_ncl(isbn, *, title=False):
     base = 'https://isbn.ncl.edu.tw/NEW_ISBNNet/'
     # NCL uses a legacy certificate chain. Keep trust-chain and hostname checks;
     # only relax Python 3.13+'s optional strict X.509 structural checks for NCL.
@@ -157,19 +167,71 @@ def lookup_ncl(isbn):
         if urllib.parse.urlparse(url).netloc != 'isbn.ncl.edu.tw':
             raise ValueError('Unexpected NCL record host')
         req = urllib.request.Request(url, headers={'User-Agent': 'ReadingPassbook/1.0'})
-        with opener.open(req, timeout=12) as response:
+        with opener.open(req, timeout=6 if title else 12) as response:
             return response.read().decode('utf-8')
 
-    search = read('H30_SearchBooks.php?' + urllib.parse.urlencode({'Pact': 'Search', 'Pval': canonical_isbn(isbn)}))
+    search = read('H30_SearchBooks.php?' + urllib.parse.urlencode({'Pact': 'Search', 'Pval': isbn if title else canonical_isbn(isbn)}))
     links = list(dict.fromkeys(link for link in NclPage(search).links
                               if urllib.parse.urlparse(link).path == 'main_DisplayRecord.php'))
     if not links and not re.search(r'找到\s*0\s*筆', search):
         raise ValueError('NCL search layout changed')
+    if title:
+        def details(link):
+            try:
+                return parse_ncl_record(read(link), None)
+            except (OSError, ValueError):
+                return []
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            books = [book for group in pool.map(details, links[:5]) for book in group]
+        if links and not books:
+            raise ValueError('NCL editions unavailable')
+        return books[:20]
     for link in links[:3]:
         book = parse_ncl_record(read(link), isbn)
         if book:
             return book
     return {}
+
+
+def google_books(query):
+    params = {'q': query}
+    if os.environ.get('GOOGLE_BOOKS_API_KEY'):
+        params['key'] = os.environ['GOOGLE_BOOKS_API_KEY']
+    url = 'https://www.googleapis.com/books/v1/volumes?' + urllib.parse.urlencode(params)
+    data = fetch(url, timeout=4) if query.startswith('intitle:') else fetch(url)
+    return data.get('items', [])
+
+
+def google_record(item):
+    v = item['volumeInfo']
+    sale = item.get('saleInfo', {}).get('listPrice', {})
+    book = dict(subtitle=v.get('subtitle'), subjects=v.get('categories'),
+                description=(v.get('description') or '')[:4000], title=v.get('title', ''),
+                authors=', '.join(v.get('authors', [])), publisher=v.get('publisher', ''),
+                date=v.get('publishedDate', ''), source='Google Books',
+                cover=v.get('imageLinks', {}).get('thumbnail', '').replace('http:', 'https:'),
+                price=sale.get('amount', ''), currency=sale.get('currencyCode', 'TWD'))
+    if item.get('saleInfo', {}).get('isEbook'):
+        book['format'] = '電子書'
+    return book
+
+
+def search_titles(title):
+    books = []
+    try:
+        items = google_books('intitle:' + title)
+    except (OSError, ValueError):
+        return lookup_ncl(title, title=True)
+    for item in items:
+        v = item.get('volumeInfo', {})
+        if not v.get('title'):
+            continue
+        book = google_record(item)
+        ids = (canonical_isbn(x.get('identifier', '')) for x in v.get('industryIdentifiers', []))
+        book['isbn'] = next((i for i in ids if re.fullmatch(r'97[89]\d{10}', i)), '')
+        books.append(book)
+    return books or lookup_ncl(title, title=True)
+
 
 def lookup(isbn):
     result = {'isbn': isbn, 'title': '', 'authors': '', 'publisher': '', 'date': '', 'cover': '', 'price': '', 'currency': 'TWD', 'source': '', 'warnings': []}
@@ -192,18 +254,11 @@ def lookup(isbn):
             result['lookup_status'] = 'found'
             return result
     try:
-        params = {'q': 'isbn:' + isbn}
-        if os.environ.get('GOOGLE_BOOKS_API_KEY'):
-            params['key'] = os.environ['GOOGLE_BOOKS_API_KEY']
-        data = fetch('https://www.googleapis.com/books/v1/volumes?' + urllib.parse.urlencode(params))
-        for item in data.get('items', []):
+        for item in google_books('isbn:' + isbn):
             v = item.get('volumeInfo', {})
             if not any(canonical_isbn(x.get('identifier', '')) == canonical_isbn(isbn) for x in v.get('industryIdentifiers', [])):
                 continue
-            sale = item.get('saleInfo', {}).get('listPrice', {})
-            result.update(subtitle=v.get('subtitle'), subjects=v.get('categories'),
-                          description=(v.get('description') or '')[:4000])
-            result.update(title=v.get('title', ''), authors=', '.join(v.get('authors', [])), publisher=v.get('publisher', ''), date=v.get('publishedDate', ''), cover=v.get('imageLinks', {}).get('thumbnail', '').replace('http:', 'https:'), price=sale.get('amount', ''), currency=sale.get('currencyCode', 'TWD'), source='Google Books')
+            result.update(google_record(item))
             break
     except Exception as error:
         failed('Google Books', error)
@@ -294,6 +349,19 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.end_headers()
             self.wfile.write(body)
+        elif path.path == '/api/books':
+            if not self.authenticated():
+                return
+            title = urllib.parse.parse_qs(path.query).get('title', [''])[0].strip()
+            if not title or len(title) > 160:
+                self.respond_json({'error': '請輸入書名（最多 160 字）'}, 400)
+                return
+            try:
+                books = search_titles(title)
+            except (OSError, ValueError, TypeError, AttributeError):
+                self.respond_json({'error': '書名搜尋暫時無法使用，請稍後再試或手動新增。'}, 503)
+                return
+            self.respond_json({'books': books})
         elif path.path == '/api/book':
             isbn = urllib.parse.parse_qs(path.query).get('isbn', [''])[0]
             if not re.fullmatch(r'(?:97[89]\d{10}|\d{9}[\dX])', isbn):

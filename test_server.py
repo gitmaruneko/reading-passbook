@@ -25,6 +25,27 @@ NCL_RECORD = '''<table>
 
 
 class NclTests(unittest.TestCase):
+    def test_google_title_search(self):
+        with patch.object(server, 'fetch', return_value={'items': [
+                {'volumeInfo': {'title': '故事', 'industryIdentifiers': [{'identifier': '986573091X'}]},
+                 'saleInfo': {'isEbook': True, 'listPrice': {'amount': 220}}},
+                {'volumeInfo': {'title': '故事集'}}]}) as fetch:
+            ebook, other = server.search_titles('故事')
+        self.assertIn('intitle:故事', urllib.parse.unquote(fetch.call_args.args[0]))
+        self.assertEqual((ebook['format'], ebook['isbn'], ebook['price']), ('電子書', '9789865730918', 220))
+        self.assertEqual(other['isbn'], '')
+
+    def test_title_search_fallback_keeps_distinct_editions(self):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.side_effect = [
+            b'<a href="main_DisplayRecord.php?Pstart=1">Book</a>',
+            NCL_RECORD.replace('第10冊：平裝', '第10冊：EPUB').encode()]
+        with patch.object(server, 'fetch', side_effect=OSError()), patch.object(
+                server.urllib.request, 'build_opener', return_value=opener):
+            books = server.search_titles('升級')
+        self.assertEqual([(b['isbn'], b['format'], b['price']) for b in books],
+                         [('9789862342497', '實體書', 150), ('9789862342503', '電子書', 170)])
+
     def test_exact_volume_fields_and_roc_date(self):
         book = server.parse_ncl_record(NCL_RECORD, '9789862342503')
         self.assertEqual(book['title'], '升級專家 第10冊')

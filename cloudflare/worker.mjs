@@ -1,4 +1,4 @@
-import {lookupBook, canonicalIsbn} from './books.mjs';
+import {searchTitles, lookupBook, canonicalIsbn} from './books.mjs';
 import {googleEnabled,googleChallenge,googleLogin,googleSession,googleLogout} from './google-auth.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers:{'Cache-Control':'no-store', ...headers}});
@@ -25,6 +25,13 @@ function base64(bytes) {
   let text = ''; for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.slice(i,i + 16384));
   return btoa(text);
 }
+function withOptions(value) {
+  const origin = value.origin ?? (value.library === true ? '圖書館' : '未指定');
+  const format = value.format ?? '實體書';
+  return {origin,format,library:origin === '圖書館',pen:format === '實體書' && value.pen === true,
+    platform:format === '電子書' ? value.platform ?? '' : '',
+    paid:String(value.paid ?? '').trim()};
+}
 export function validateRecord(value, id) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw error('紀錄格式不正確');
   const book = {};
@@ -34,10 +41,14 @@ export function validateRecord(value, id) {
     book[key] = String(item).trim();
     if (book[key].length > (key === 'cover' ? 1400000 : 20000)) throw error('欄位內容過長：' + key);
   }
-  if (!isbnPattern.test(book.isbn) || !book.title) throw error('請填寫有效 ISBN 與書名');
+  if ((book.isbn && !isbnPattern.test(book.isbn)) || !book.title) throw error('書名必填，ISBN 可留空或填寫有效號碼');
   book.id = id || value.id || crypto.randomUUID();
   if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(book.id)) throw error('紀錄 ID 不正確');
-  book.library = value.library === true; book.currency ||= 'TWD'; book.reading ||= '待閱讀';
+  Object.assign(book,withOptions(value));
+  if (!['未指定','自購','圖書館','贈書','其他'].includes(book.origin) || !['實體書','電子書'].includes(book.format)
+      || !['','Kobo','博客來','Google Play 圖書'].includes(book.platform)
+      || !/^(?:\d{1,10}(?:\.\d{1,2})?)?$/.test(book.paid)) throw error('書籍選項或實付金額不正確');
+  book.currency ||= 'TWD'; book.reading ||= '待閱讀';
   if (value.category != null && !['','繪本','其他書籍'].includes(value.category)) throw error('書籍分類不正確');
   if (value.readers != null && (!Array.isArray(value.readers) || value.readers.length > 2 || value.readers.some(reader => !['我','孩子'].includes(reader)))) throw error('閱讀者不正確');
   book.category = value.category || '';
@@ -78,7 +89,10 @@ async function readJson(request) {
 }
 async function records(db) {
   const {results} = await db.prepare('SELECT payload, revision FROM records ORDER BY created_at DESC, rowid DESC').all();
-  return results.map(row => ({...JSON.parse(row.payload), revision:row.revision}));
+  return results.map(row => {
+    const book = JSON.parse(row.payload);
+    return {...book,...withOptions(book),revision:row.revision};
+  });
 }
 async function state(db) {
   const meta = await db.prepare("SELECT value FROM metadata WHERE key='database_id'").first();
@@ -178,6 +192,12 @@ export default {
         const cookie = (request.headers.get('Cookie') || '').split(';').map(item => item.trim()).find(item => item.startsWith('reading_session='))?.slice(16) || '';
         if (!equal(cookie,session)) return json({error:'請輸入閱讀存摺的存取碼'},401);
       }
+      if (request.method === 'GET' && path === '/api/books') {
+        const title = (url.searchParams.get('title') || '').trim();
+        if (!title || title.length > 160) throw error('請輸入書名（最多 160 字）');
+        try { return json({books:await searchTitles(title,env)}); }
+        catch { throw error('書名搜尋暫時無法使用，請稍後再試或手動新增。',503); }
+      }
       // Imported covers and public catalogue images share the same ISBN table.
       if (request.method === 'GET' && path === '/api/cover') {
         const isbn = url.searchParams.get('isbn') || '';
@@ -228,10 +248,16 @@ export default {
           if (!Number.isInteger(value.revision)) throw error('紀錄版本不正確');
           // Clients loaded before the category upgrade omit these keys on edit.
           const omitted = ['adultCategory','childCategory'].filter(key => !(key in value));
-          if (omitted.length) {
+          if (omitted.length || !('format' in value) || !('paid' in value)) {
             const row = await env.DB.prepare('SELECT payload FROM records WHERE id=? AND revision=?').bind(book.id,value.revision).first();
             if (row) {
               const previous = JSON.parse(row.payload);
+              if (!('paid' in value)) book.paid = previous.paid ?? '';
+              if (!('format' in value)) {
+                const old = withOptions(previous);
+                for (const key of ['format','platform','pen']) book[key] = old[key];
+                if (!('origin' in value) && old.library === book.library) book.origin = old.origin;
+              }
               for (const key of omitted) {
                 book[key] = previous[key] || '';
                 book[key+'At'] = previous[key+'At'] || 0;

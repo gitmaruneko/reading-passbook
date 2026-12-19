@@ -72,12 +72,76 @@ let saving = false, cameraEntry = false;
 function updateSaveButtons() {
   $('saveBook').disabled = $('saveNext').disabled = saving || coverLoading || !databaseConnected;
   $('closeEntry').disabled = $('changeIsbn').disabled = saving;
+  for (const id of ['takeCover','chooseCover','findCover']) $(id).disabled = saving || coverLoading;
+  for (const name of ['isbn','title','manual']) $(name+'Mode').disabled = saving;
 }
+let mode = 'isbn', preferenceKey = '', preferences = {};
+function selectMode(next) {
+  mode = next;
+  for (const name of ['isbn','title','manual']) $(name+'Mode').setAttribute('aria-pressed',String(name === mode));
+  $('scanTools').hidden = mode !== 'isbn';
+  $('titleTools').hidden = mode !== 'title';
+}
+function beginEntry(next) {
+  lookupRun++;
+  lookupController?.abort();
+  stopCamera();
+  cameraEntry = false;
+  showScanner();
+  selectMode(next);
+  if (mode === 'manual') fill({});
+  const input = $(mode === 'manual' ? 'title' : mode === 'title' ? 'query' : 'isbn');
+  window.scrollTo?.(0,0);
+  input.focus();
+  input.select?.();
+}
+for (const name of ['isbn','title','manual']) $(name+'Mode').onclick = () => {
+  if (name !== mode) beginEntry(name);
+};
+
+$('titleLookup').addEventListener('submit',async event => {
+  event.preventDefault();
+  const query = $('query').value.trim();
+  const list = $('candidates');
+  list.replaceChildren();
+  const run = ++lookupRun;
+  lookupController?.abort();
+  if (!query) return status('請輸入書名。');
+  const controller = lookupController = new AbortController();
+  const timer = setTimeout(() => controller.abort(),20000);
+  status('正在搜尋書名…');
+  try {
+    const {books} = await api('/api/books?title=' + encodeURIComponent(query),{signal:controller.signal});
+    if (run !== lookupRun) return;
+    for (const book of books) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      const info = document.createElement('span');
+      const title = document.createElement('strong');
+      title.textContent = [book.title,book.subtitle,book.format].filter(Boolean).join(' · ');
+      const detail = document.createElement('span');
+      detail.textContent = [book.authors || '作者未提供',book.publisher || '出版社未提供',book.date || '出版日未提供',
+        'ISBN ' + (book.isbn || '未提供'),'定價 ' + priceLabel(book)].join(' · ');
+      info.append(title,detail);
+      button.append(thumbnail(book),info);
+      button.onclick = () => { fill(book); status('請核對版本、定價及分類。'); };
+      list.append(button);
+    }
+    status(books.length ? '請選擇書籍版本。' : '找不到書目，請試試較短的書名或手動新增。');
+  } catch (error) {
+    if (run === lookupRun) status(controller.signal.aborted ? '搜尋逾時，請重試。' : error.message);
+  } finally { clearTimeout(timer); }
+});
+
 function showScanner() {
+  selectMode('isbn');
+  $('entryModes').hidden = false;
+  $('editor').reset();
+  $('cover').removeAttribute('src');
+  activeIsbn = coverUrl = '';
   editorRun++;
   editingId = editingRevision = null;
   $('entryTitle').textContent = '新增書籍';
-  $('scanTools').hidden = false;
   $('editor').hidden = $('isbnSummary').hidden = $('scanConfirm').hidden = true;
   $('saveError').textContent = '';
   status('');
@@ -91,7 +155,8 @@ function setEntryOpen(open) {
     lookupController?.abort();
     stopCamera();
     showScanner();
-    $('isbn').value = '';
+    $('isbn').value = $('query').value = '';
+    $('candidates').replaceChildren();
   }
   window.scrollTo?.(0,0);
 }
@@ -109,10 +174,7 @@ $('addBook').onclick = () => {
   return $('camera').onclick();
 };
 $('changeIsbn').onclick = () => {
-  showScanner();
-  window.scrollTo?.(0,0);
-  $('isbn').focus();
-  $('isbn').select?.();
+  beginEntry(mode);
 };
 $('home').onclick = () => {
   showJournal();
@@ -142,6 +204,8 @@ function connectionStatus(message) {
   $('connectionStatus').hidden = !message;
 }
 function clearLibrary() {
+  stopPhoto();
+  if ($('cropDialog').open) $('cropDialog').close();
   sessionVersion++;
   editorRun++;
   lookupRun++;
@@ -209,6 +273,9 @@ async function loadLibrary() {
       try { localStorage.setItem('reading-migrated-' + data.database_id, 'yes'); } catch {}
       if (imported) status(`已將 ${imported} 筆舊紀錄搬到${storageName}，手機原始紀錄仍保留。`);
     }
+    preferenceKey = 'passbook-options-' + data.database_id;
+    preferences = {};
+    try { preferences = JSON.parse(localStorage.getItem(preferenceKey) || '{}') || {}; } catch {}
     records = data.records;
     databaseConnected = true;
     $('downloadLegacy').hidden = !legacyRecords.length;
@@ -337,12 +404,18 @@ function setCoverImage(img, cover, isbn, onFailure = () => {}) {
   const fallback = endpoint + '&private=1';
   let retried = !cover || cover === endpoint;
   img.onerror = () => {
-    if (!retried) { retried = true; img.src = fallback; }
+    if (isbn && !retried) { retried = true; img.src = fallback; }
     else onFailure();
   };
   img.src = retried ? fallback : cover;
 }
 function previewCover() {
+  $('findCover').hidden = !activeIsbn;
+  if (!coverUrl && !activeIsbn) {
+    $('cover').hidden = true;
+    $('coverMessage').textContent = '可拍照或選取圖片補上封面。';
+    return;
+  }
   $('cover').hidden = false; $('coverMessage').textContent = '正在載入封面…';
   $('cover').onload = () => { $('coverMessage').textContent = '封面已載入；也可選取自己的照片。'; };
   setCoverImage($('cover'), coverUrl, activeIsbn, () => {
@@ -350,43 +423,207 @@ function previewCover() {
   });
 }
 $('findCover').onclick = () => { coverUrl = coverEndpoint(activeIsbn); previewCover(); };
-$('coverFile').addEventListener('change', async () => {
-  const file = $('coverFile').files[0];
-  if (!file) return;
-  if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) { status('請選取 20 MB 以內的圖片。'); return; }
-  const run = editorRun;
-  let objectUrl;
-  coverLoading = true; updateSaveButtons();
-  try {
-    objectUrl = URL.createObjectURL(file);
-    const image = new Image(); image.src = objectUrl; await image.decode();
-    const scale = Math.min(1, 800 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = canvas.getContext('2d'); context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const content = canvas.toDataURL('image/jpeg', 0.82);
-    if (content.length > 1400000) throw new Error('圖片壓縮後仍太大，請選取較小的圖片。');
-    if (run !== editorRun) return;
-    coverUrl = content; previewCover(); status('封面已選取，儲存紀錄後會一起存進資料庫。');
-  } catch (error) { if (run === editorRun) status(error.message || '無法讀取這張圖片，請改用 JPG 或 PNG。'); }
-  finally {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    coverLoading = false; updateSaveButtons(); $('coverFile').value = '';
+const cropImage = $('cropImage'), cropBox = $('cropBox');
+let crop, drag, cropRun, photoRun = 0;
+function drawCrop() {
+  const {left,top,right,bottom} = crop;
+  const l = left*100+'%', r = right*100+'%', t = top*100+'%', b = bottom*100+'%';
+  $('cropStage').style.setProperty('--shade',`polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,${l} ${t},${r} ${t},${r} ${b},${l} ${b},${l} ${t})`);
+  Object.assign(cropBox.style,{left:left*100+'%',top:top*100+'%',
+    width:(right-left)*100+'%',height:(bottom-top)*100+'%'});
+}
+function openCrop(image,width,height) {
+  cropRun = editorRun;
+  const scale = Math.min(1,2400 / Math.max(width,height));
+  cropImage.width = Math.max(1,Math.round(width*scale));
+  cropImage.height = Math.max(1,Math.round(height*scale));
+  cropImage.getContext('2d').drawImage(image,0,0,cropImage.width,cropImage.height);
+  $('cropError').textContent = '';
+  crop = {left:0.06,top:0.06,right:0.94,bottom:0.94};
+  drawCrop();
+  $('cropDialog').showModal();
+}
+$('chooseCover').onclick = () => $('coverFile').click();
+for (const input of [$('coverFile'),$('coverPhoto')]) {
+  input.addEventListener('change',async () => {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    const message = $('coverMessage');
+    if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) {
+      message.textContent = '請選取 20 MB 以內的圖片。';
+      return;
+    }
+    const run = editorRun;
+    const url = URL.createObjectURL(file);
+    coverLoading = true;
+    updateSaveButtons();
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (run === editorRun) openCrop(image,image.naturalWidth,image.naturalHeight);
+    } catch {
+      if (run === editorRun) message.textContent = '無法讀取這張圖片，請改用 JPG 或 PNG。';
+    } finally {
+      URL.revokeObjectURL(url);
+      coverLoading = false;
+      updateSaveButtons();
+    }
+  });
+}
+
+const photoVideo = $('photoVideo');
+function stopPhoto() {
+  photoRun++;
+  photoVideo.srcObject?.getTracks().forEach(track => track.stop());
+  photoVideo.srcObject = null;
+  $('shutter').disabled = true;
+  if ($('photoDialog').open) $('photoDialog').close();
+}
+$('takeCover').onclick = async () => {
+  // Prefer the phone's native camera for autofocus and orientation handling.
+  if (('capture' in $('coverPhoto') && window.matchMedia('(pointer: coarse)').matches) || !navigator.mediaDevices?.getUserMedia) {
+    $('coverPhoto').click();
+    return;
   }
-});
+  const run = ++photoRun;
+  $('photoDialog').showModal();
+  try {
+    const media = await navigator.mediaDevices.getUserMedia({audio:false,video:{
+      facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440},
+    }});
+    if (run !== photoRun) { media.getTracks().forEach(t => t.stop()); return; }
+    photoVideo.srcObject = media;
+    await photoVideo.play();
+    if (run === photoRun) $('shutter').disabled = false;
+  } catch {
+    if (run !== photoRun) return;
+    stopPhoto();
+    $('coverMessage').textContent = '無法開啟相機，請確認權限或選擇檔案。';
+  }
+};
+$('cancelPhoto').onclick = stopPhoto;
+$('photoDialog').oncancel = stopPhoto;
+window.addEventListener('pagehide',stopPhoto);
+$('shutter').onclick = () => {
+  if (!photoVideo.videoWidth) return;
+  $('photoDialog').close();
+  try { openCrop(photoVideo,photoVideo.videoWidth,photoVideo.videoHeight); }
+  finally { stopPhoto(); }
+};
+
+// Normalized coordinates keep the same selection through screen rotation.
+function adjustCrop(start,corner,dx,dy) {
+  const clamp = (n,min,max) => Math.max(min,Math.min(n,max));
+  const {left,top,right,bottom} = start;
+  if (!corner) {
+    dx = clamp(dx,-left,1-right);
+    dy = clamp(dy,-top,1-bottom);
+    crop = {left:left+dx,top:top+dy,right:right+dx,bottom:bottom+dy};
+  } else {
+    const rect = cropImage.getBoundingClientRect();
+    const minW = Math.min(0.5,48/rect.width), minH = Math.min(0.5,48/rect.height);
+    if (corner.includes('w')) crop.left = clamp(left+dx,0,right-minW);
+    else crop.right = clamp(right+dx,left+minW,1);
+    if (corner.includes('n')) crop.top = clamp(top+dy,0,bottom-minH);
+    else crop.bottom = clamp(bottom+dy,top+minH,1);
+  }
+  drawCrop();
+}
+cropBox.onpointerdown = e => {
+  if (!e.isPrimary || e.button !== 0) return;
+  e.preventDefault();
+  cropBox.setPointerCapture(e.pointerId);
+  drag = {id:e.pointerId,x:e.clientX,y:e.clientY,corner:e.target.dataset.corner,start:{...crop}};
+};
+cropBox.onpointermove = e => {
+  if (drag?.id !== e.pointerId) return;
+  const rect = cropImage.getBoundingClientRect();
+  adjustCrop(drag.start,drag.corner,(e.clientX-drag.x)/rect.width,(e.clientY-drag.y)/rect.height);
+};
+cropBox.onlostpointercapture = () => { drag = null; };
+cropBox.onkeydown = e => {
+  const offset = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+  if (!offset) return;
+  e.preventDefault();
+  adjustCrop(crop,e.target.dataset.corner,offset[0]*0.01,offset[1]*0.01);
+};
+$('fullCrop').onclick = () => {
+  crop = {left:0,top:0,right:1,bottom:1};
+  drawCrop();
+};
+$('cancelCrop').onclick = () => $('cropDialog').close();
+$('cropDialog').onclose = () => {
+  drag = null;
+  cropImage.width = cropImage.height = 0;
+};
+$('confirmCrop').onclick = () => {
+  if (cropRun !== editorRun) return $('cropDialog').close();
+  const x = crop.left*cropImage.width, y = crop.top*cropImage.height;
+  const width = crop.right*cropImage.width-x, height = crop.bottom*cropImage.height-y;
+  const scale = Math.min(1,800/Math.max(width,height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1,Math.round(width*scale));
+  canvas.height = Math.max(1,Math.round(height*scale));
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0,0,canvas.width,canvas.height);
+  context.drawImage(cropImage,x,y,width,height,0,0,canvas.width,canvas.height);
+  const content = canvas.toDataURL('image/jpeg',0.85);
+  if (!content.startsWith('data:image/jpeg;') || content.length > 1400000) {
+    $('cropError').textContent = '無法產生封面，請縮小裁切範圍再試。';
+    return;
+  }
+  coverUrl = content;
+  $('cropDialog').close();
+  previewCover();
+};
 function normalize(value) { return value.toUpperCase().replace(/[\s-]/g, ''); }
 function validIsbn(s) {
   if (/^97[89]\d{10}$/.test(s)) return [...s].reduce((a,c,i) => a + Number(c)*(i%2 ? 3 : 1),0)%10 === 0;
   if (/^\d{9}[\dX]$/.test(s)) return [...s].reduce((a,c,i) => a + (c === 'X' ? 10 : Number(c))*(10-i),0)%11 === 0;
   return false;
 }
+function originOf(book) { return book.origin || (book.library ? '圖書館' : '未指定'); }
+function updateOptions() {
+  const digital = $('ebook').checked;
+  $('platformField').hidden = !digital;
+  $('penField').hidden = digital;
+}
+function applyOptions(options) {
+  $('ebook').checked = options.format === '電子書';
+  $('library').checked = originOf(options) === '圖書館';
+  libraryChanged = false;
+  $('pen').checked = options.pen === true;
+  $('platform').value = options.platform || '';
+  $('readerMe').checked = (options.readers || []).includes('我');
+  $('readerChild').checked = (options.readers || []).includes('孩子');
+  for (const {key,checkbox} of classifications) $(key+'Field').hidden = !$(checkbox).checked;
+  updateOptions();
+}
+function rememberOptions(options) {
+  preferences = options;
+  try { localStorage.setItem(preferenceKey,JSON.stringify(options)); } catch {}
+}
+let libraryChanged = false;
+$('ebook').onchange = updateOptions;
+$('library').onchange = () => { libraryChanged = true; };
+$('title').oninput = () => {
+  if (editingId || mode !== 'manual') return;
+  for (const {key,rules} of classifications) {
+    if (!changedCategories.has(key)) selectCategory(key,recommendCategory({title:$('title').value},rules));
+  }
+};
 let initialPrice = '';
 function fill(book) {
   editorRun++;
-  activeIsbn = book.isbn;
-  fields.forEach(k => { $(k).value = book[k] ?? ''; });
+  activeIsbn = book.isbn || '';
+  $('bookIsbn').value = activeIsbn;
+  $('optionalIsbn').hidden = mode === 'isbn' && !editingId;
+  $('paid').value = book.paid ?? '';
+  applyOptions(editingId ? book : {...preferences,format:book.format || preferences.format});
+  fields.forEach(k => { $(k).value = String(book[k] ?? ''); });
   changedCategories.clear();
   initialPrice = $('price').value;
   const currency = currencyCode(book.currency);
@@ -394,15 +631,12 @@ function fill(book) {
     $('currency').add(new Option(currency, currency));
   }
   $('currency').value = currency;
-  $('library').checked = book.library === true;
-  $('readerMe').checked = (book.readers || []).includes('我');
-  $('readerChild').checked = (book.readers || []).includes('孩子');
   for (const {key,checkbox,rules} of classifications) {
     $(key+'Field').hidden = !$(checkbox).checked;
     const saved = editingId || book[key] || book[key+'At'];
     selectCategory(key,saved ? book[key] : recommendCategory(book,rules));
   }
-  coverUrl = book.cover || coverEndpoint(book.isbn);
+  coverUrl = book.cover || (activeIsbn ? coverEndpoint(activeIsbn) : '');
   activeSource = book.source || ''; activeSourceUrl = book.source_url || '';
   previewCover();
   $('source').textContent = book.source || '手動填寫資料';
@@ -412,10 +646,13 @@ function fill(book) {
     link.textContent = book.source; $('source').replaceChildren(link);
   }
   $('entryTitle').textContent = editingId ? '編輯紀錄' : '新增書籍';
-  $('scanTools').hidden = true;
-  $('isbnSummary').hidden = $('saveNext').hidden = Boolean(editingId);
+  $('scanTools').hidden = $('titleTools').hidden = true;
+  $('entryModes').hidden = Boolean(editingId) || mode !== 'manual';
+  $('saveNext').hidden = Boolean(editingId);
+  $('isbnSummary').hidden = Boolean(editingId) || mode === 'manual';
+  $('changeIsbn').textContent = mode === 'title' ? '重選版本' : '重新輸入';
   $('saveBook').textContent = editingId ? '儲存修改' : '儲存並完成';
-  $('confirmedIsbn').textContent = 'ISBN ' + book.isbn;
+  $('confirmedIsbn').textContent = activeIsbn ? 'ISBN ' + activeIsbn : '無 ISBN';
   $('saveError').textContent = '';
   $('editor').hidden = false;
   window.scrollTo?.(0,0);
@@ -437,7 +674,7 @@ function showDuplicates(isbn,matches) {
     title.textContent = book.title;
     const detail = document.createElement('p');
     detail.className = 'muted';
-    detail.textContent = `閱讀者：${(book.readers || []).join('、') || '未指定'}`;
+    detail.textContent = `${book.format || '實體書'} · 閱讀者：${(book.readers || []).join('、') || '未指定'}`;
     const view = document.createElement('button');
     view.type = 'button';
     view.textContent = '查看原有紀錄';
@@ -448,7 +685,8 @@ function showDuplicates(isbn,matches) {
   $('duplicateIsbn').textContent = `ISBN ${isbn} · 已有 ${matches.length} 筆紀錄`;
   $('addDuplicate').onclick = () => {
     dialog.close();
-    const {title,authors,publisher,date,price,currency,cover,source,source_url} = matches[0];
+    const edition = matches.find(b => (b.format || '實體書') === (preferences.format || '實體書')) || matches[0];
+    const {title,authors,publisher,date,price,currency,cover,source,source_url} = edition;
     const copy = {isbn,title,authors,publisher,date,price,currency,cover,source,source_url};
     // An edit to an older entry can be newer than the last scan, independently per reader.
     for (const {key} of classifications) {
@@ -519,13 +757,27 @@ $('editor').addEventListener('submit', async e => {
   const keepGoing = !editingId && e.submitter === $('saveNext');
   const id = editingId;
   const run = editorRun;
-  const book = {isbn: activeIsbn, reading:'已讀完', cover: coverUrl, source: activeSource, source_url: activeSourceUrl};
+  const isbn = normalize($('bookIsbn').value);
+  if (!$('title').value.trim() || (isbn && !/^(?:97[89]\d{10}|\d{9}[\dX])$/.test(isbn))) {
+    $('saveError').textContent = '書名必填，ISBN 可留空或填寫 10 或 13 碼。';
+    return;
+  }
+  const cover = isbn !== activeIsbn && coverUrl === coverEndpoint(activeIsbn)
+    ? (isbn ? coverEndpoint(isbn) : '') : coverUrl;
+  const book = {isbn, reading:'已讀完', cover, source: activeSource, source_url: activeSourceUrl};
   if (editingId) { book.id = editingId; book.revision = editingRevision; }
   fields.forEach(k => book[k] = $(k).value.trim());
-  book.library = $('library').checked === true;
+  book.library = $('library').checked;
+  book.origin = book.library ? '圖書館' : '自購';
+  book.format = $('ebook').checked ? '電子書' : '實體書';
+  book.platform = book.format === '電子書' ? $('platform').value : '';
+  book.pen = book.format === '實體書' && $('pen').checked;
+  book.paid = $('paid').value;
   book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
   const original = records.find(r => r.id === editingId);
   if (original) {
+    // Editing unrelated fields must not silently turn legacy unknowns or gifts into purchases.
+    if (!libraryChanged && !book.library && !original.library) book.origin = originOf(original);
     // Preserve the retired book type only when editing an existing record.
     if (original.category) book.category = original.category;
     book.reading = original.reading || book.reading;
@@ -550,13 +802,22 @@ $('editor').addEventListener('submit', async e => {
     });
     if (version !== sessionVersion) return;
     if (id) records = records.map(r => r.id === id ? data.record : r);
-    else records.unshift(data.record);
+    else {
+      records.unshift(data.record);
+      const {origin,format,platform,pen,readers} = book;
+      rememberOptions({origin,format,platform,pen,readers});
+    }
     render();
     if (run !== editorRun) return;
+    $('candidates').replaceChildren();
+    $('query').value = '';
     if (!keepGoing || $('journalView').hidden) {
       setEntryOpen(false);
       status('已儲存至資料庫。');
       $('addBook').focus({preventScroll:true});
+    } else if (mode !== 'isbn') {
+      beginEntry(mode);
+      status('已儲存，請繼續新增。');
     } else {
       showScanner();
       $('isbn').value = '';
@@ -593,7 +854,8 @@ function bookRow(book, journal = false) {
       if (!book.readers?.length) readers.hidden = true;
       const origin = document.createElement('span');
       origin.className = 'book-origin';
-      origin.textContent = book.library ? '圖書館' : book.source || '手動填寫資料';
+      origin.textContent = [originOf(book) === '未指定' ? book.source || '未指定' : originOf(book),
+        book.format === '電子書' ? book.platform || '電子書' : book.pen ? '點讀書' : ''].filter(Boolean).join(' · ');
       origin.title = origin.textContent;
       button.append(origin);
       button.setAttribute('aria-label', `查看 ${title.textContent} 詳細資料，來源 ${origin.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
@@ -604,10 +866,21 @@ function bookRow(book, journal = false) {
 function render() {
   $('count').textContent = records.length;
   renderPriceTotals();
-  const list = $('list'); list.replaceChildren();
-  if (!records.length) { const p = document.createElement('li'); p.className = 'empty'; p.textContent = '還沒有書籍。掃描第一本書開始記錄吧。'; list.append(p); }
-  records.forEach(book => list.append(bookRow(book, true)));
+  renderHistory();
   renderShelf();
+}
+$('journalPen').onchange = renderHistory;
+function renderHistory() {
+  const list = $('list'); list.replaceChildren();
+  const history = $('journalPen').checked ? records.filter(b => b.pen) : records;
+  if (!history.length && records.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = '沒有點讀書紀錄。';
+    list.append(empty);
+  }
+  if (!records.length) { const p = document.createElement('li'); p.className = 'empty'; p.textContent = '還沒有書籍。掃描第一本書開始記錄吧。'; list.append(p); }
+  history.forEach(book => list.append(bookRow(book, true)));
 }
 function currencyCode(value) {
   const code = String(value || '').trim().toUpperCase();
@@ -625,12 +898,37 @@ function priceInCents(book,missingRates) {
   // Round up to whole TWD only after summing.
   return Math.round((amount + Number.EPSILON) * 100) * rate;
 }
+// Records are newest first. Prefer the first known list price for each edition.
+function editions(books) {
+  const unique = new Map();
+  for (const book of books) {
+    const isbn = isbnKey(book.isbn);
+    const key = isbn ? isbn + ':' + (book.format || '實體書') : 'id:' + book.id;
+    const previous = unique.get(key);
+    if (!previous || !String(previous.price ?? '').trim()) unique.set(key,book);
+  }
+  return [...unique.values()];
+}
+function money(cents) { return 'NT$ ' + Math.ceil(cents / 100).toLocaleString('zh-TW'); }
+function breakdown(books) {
+  for (const [id,subset] of [
+    ['physicalTotal',books.filter(b => b.format !== '電子書')],
+    ['digitalTotal',books.filter(b => b.format === '電子書')],
+    ['loanTotal',books.filter(b => originOf(b) === '圖書館')],
+  ]) {
+    const items = editions(subset);
+    $(id).textContent = items.length + ' 本 · ' + money(items.reduce((sum,b) => sum + priceInCents(b),0));
+  }
+  $('penTotal').textContent = editions(books.filter(b => b.pen)).length + ' 本';
+  $('paidTotal').textContent = money(books.reduce((sum,b) => sum + priceInCents({price:b.paid,currency:b.currency}),0));
+}
 function renderPriceTotals() {
   const totals = {'全部':0,'我':0,'孩子':0};
   const missingRates = new Set();
+  for (const book of editions(records)) totals['全部'] += priceInCents(book,missingRates);
   for (const book of records) {
     const cents = priceInCents(book,missingRates);
-    totals['全部'] += cents;
+    if (book.paid) priceInCents({price:book.paid,currency:book.currency},missingRates);
     for (const reader of ['我','孩子']) {
       if (book.readers?.includes(reader)) totals[reader] += cents;
     }
@@ -680,17 +978,41 @@ function renderCategoryStats(eligible) {
     panel.append(group);
   }
 }
+const topicOptions = new Map();
+for (const {reader,key,rules} of classifications) {
+  for (const name of [...categoryNames(rules),'']) {
+    const option = document.createElement('option');
+    option.value = key + ':' + name;
+    option.textContent = reader + ' · ' + (name || '未分類');
+    topicOptions.set(option.value,{reader,key,name});
+    $('filterTopic').append(option);
+  }
+}
+$('filterTopic').onchange = () => {
+  shelfFilters.topic = topicOptions.get($('filterTopic').value) || null;
+  if (shelfFilters.topic && shelfFilters.readers.length && !shelfFilters.readers.includes(shelfFilters.topic.reader)) {
+    shelfFilters.readers = [shelfFilters.topic.reader];
+  }
+  renderShelf();
+};
+const filterIds = ['filterOrigin','filterFormat','filterPlatform','filterPen'];
+for (const id of filterIds) $(id).onchange = renderShelf;
 function renderShelf() {
   for (const [id,reader] of Object.entries(readerButtons)) {
     $(id).setAttribute('aria-pressed',String(shelfFilters.readers.includes(reader)));
   }
-  $('clearShelfFilters').hidden = !shelfFilters.readers.length;
+  const [origin,format,platform,pen] = filterIds.map(id => $(id).value);
+  const topic = shelfFilters.topic;
+  $('filterTopic').value = topic ? topic.key + ':' + topic.name : '';
+  $('clearShelfFilters').hidden = !(topic || shelfFilters.readers.length || origin || format || platform || pen);
   const eligible = records.filter(book =>
-    !shelfFilters.readers.length || shelfFilters.readers.some(reader => book.readers?.includes(reader))
+    (!origin || originOf(book) === origin) && (!format || (book.format || '實體書') === format) &&
+    (!platform || book.platform === platform) && (!pen || Boolean(book.pen) === (pen === 'yes')) &&
+    (!shelfFilters.readers.length || shelfFilters.readers.some(reader => book.readers?.includes(reader)))
   );
   renderCategoryStats(eligible);
-  const topic = shelfFilters.topic;
   const selected = topic ? eligible.filter(book => book.readers?.includes(topic.reader) && (book[topic.key] || '') === topic.name) : eligible;
+  breakdown(selected);
   $('shelfCount').textContent = `顯示 ${selected.length} 本 · 全部 ${records.length} 本`;
   const list = $('shelfList'); list.replaceChildren();
   if (!selected.length) {
@@ -729,6 +1051,7 @@ for (const [id,reader] of Object.entries(readerButtons)) {
 $('clearShelfFilters').onclick = () => {
   shelfFilters.topic = null;
   shelfFilters.readers = [];
+  for (const id of filterIds) $(id).value = '';
   renderShelf();
   $('filterMe').focus();
 };
@@ -741,7 +1064,7 @@ function priceLabel(book) {
 function thumbnail(book) {
   const holder = document.createElement('span'); holder.className = 'book-thumb'; holder.setAttribute('aria-hidden', 'true');
   const fallback = document.createElement('span'); fallback.className = 'cover-placeholder'; fallback.textContent = book.title || '閱讀存摺'; holder.append(fallback);
-  if (book.isbn) {
+  if (book.isbn || book.cover) {
     const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
     img.onload = () => { fallback.hidden = true; };
     setCoverImage(img, book.cover, book.isbn, () => img.remove()); holder.append(img);
@@ -755,7 +1078,9 @@ function openBook(id) {
   $('bookDetailCover').replaceChildren(thumbnail(book));
   const details = $('bookDetailFields'); details.replaceChildren();
   [['作者', book.authors], ['出版社', book.publisher], ['出版日期', book.date], ['ISBN', book.isbn],
-    ['價格', priceLabel(book)], ['圖書館', book.library === true ? '是' : '否'],
+    ['定價', priceLabel(book)], ['書籍來源',originOf(book)], ['書籍形式',book.format || '實體書'],
+    book.format === '電子書' ? ['電子書平台',book.platform] : ['支援點讀筆',book.pen ? '是' : '否'],
+    ['實付金額',priceLabel({...book,price:book.paid})],
     ['筆記', book.notes]].forEach(([label, value]) => {
     const term = document.createElement('dt'); term.textContent = label;
     const content = document.createElement('dd'); content.textContent = value || '未填寫'; details.append(term, content);
@@ -767,7 +1092,7 @@ function openBook(id) {
   $('editBook').onclick = () => {
     if (!databaseConnected) { status('請先連接資料庫再編輯。'); return; }
     $('bookDialog').close(); stopCamera(); showJournal(); $('scanConfirm').hidden = true;
-    editingId = book.id; editingRevision = book.revision; fill(book); $('source').textContent = '編輯 ISBN ' + book.isbn;
+    editingId = book.id; editingRevision = book.revision; fill(book); $('source').textContent = book.isbn ? '編輯 ISBN ' + book.isbn : '編輯手動書目';
     setEntryOpen(true);
     $('title').focus();
     $('editor').scrollIntoView({behavior:'smooth'});
@@ -797,7 +1122,7 @@ $('backup').onclick = async () => {
   } catch (error) { connectionStatus(error.message); }
 };
 $('export').onclick = () => {
-  const keys = ['isbn', ...csvFields, 'readers', 'library'];
+  const keys = ['isbn', ...csvFields, 'readers', 'library','id','origin','format','platform','pen','paid'];
   const quote = v => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
   const csv = '\ufeff' + [keys.join(','), ...records.map(r => keys.map(k => quote(k === 'library' ? (r.library === true ? '是' : '否') : k === 'readers' ? (r.readers || []).join('、') : r[k])).join(','))].join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));

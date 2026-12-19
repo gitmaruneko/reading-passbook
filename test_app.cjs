@@ -482,7 +482,7 @@ test('TWD totals convert currencies, count shared books in both, and ignore miss
     {price:'invalid',readers:['我']}, {price:'Infinity',readers:['孩子']},
     {price:'-50',readers:['我','孩子']}, {price:900,readers:undefined},
   ];
-  const ui = setup({savedRecords:prices.map((item,i) => ({...exampleBook,id:'total-' + i,...item}))});
+  const ui = setup({savedRecords:prices.map((item,i) => ({...exampleBook,isbn:'',id:'total-' + i,...item}))});
   await ui.ready;
   assert.equal(ui.get('priceTotal').textContent,'NT$ 2,563');
   assert.equal(ui.get('myPriceTotal').textContent,'NT$ 1,062');
@@ -871,4 +871,126 @@ test('failed save and continue retains the form without restarting the camera', 
   assert.match(ui.get('saveError').textContent,/尚未儲存/);
   assert.equal(ui.get('saveNext').disabled,false);
   assert.equal(ui.counts.mediaCalls,0);
+});
+
+test('manual entry remembers successful settings only and supports ISBN-free edits',async () => {
+  const ui = setup(); await ui.ready;
+  ui.get('manualMode').onclick();
+  ui.get('title').value = '冒險故事';
+  ui.get('title').oninput();
+  assert.equal(checkedCategory(ui,'childCategory'),'故事');
+  ui.get('readerChild').checked = true;
+  ui.get('pen').checked = true;
+  assert.equal(ui.get('library').checked,false);
+  assert.equal(ui.get('ebook').checked,false);
+  ui.get('paid').value = '260';
+  await ui.get('editor').listeners.submit({preventDefault(){},submitter:ui.get('saveNext')});
+  assert.equal(ui.storedRecords()[0].isbn,'');
+  assert.ok(ui.get('readerChild').checked && ui.get('pen').checked);
+  assert.equal(ui.get('paid').value,'');
+  assert.equal(checkedCategory(ui,'childCategory'),'');
+  assert.equal(ui.storedRecords()[0].origin,'自購');
+  ui.get('list').children[0].children[0].onclick();
+  ui.get('editBook').onclick();
+  ui.get('title').value = '新書名';
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(ui.storedRecords().length,1);
+  assert.equal(ui.storedRecords()[0].title,'新書名');
+  assert.equal(ui.storedRecords()[0].paid,'260');
+});
+
+test('editing a legacy book preserves unknown ownership until library is explicitly changed',async () => {
+  const ui = setup({initialRemoteRecords:[{...exampleBook,library:false}]});
+  await ui.ready;
+  const edit = () => {
+    ui.get('list').children[0].children[0].onclick();
+    ui.get('editBook').onclick();
+  };
+  edit();
+  ui.get('notes').value = '更新';
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(ui.storedRecords()[0].origin,'未指定');
+  edit();
+  ui.get('library').checked = true;
+  ui.get('library').onchange();
+  ui.get('library').checked = false;
+  ui.get('library').onchange();
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(ui.storedRecords()[0].origin,'自購');
+});
+
+test('title selection keeps the chosen edition and clears unrelated options',async () => {
+  const ui = setup(); await ui.ready;
+  const fetch = ui.context.fetch;
+  ui.context.fetch = async (url,opts) => url.startsWith('/api/books?title=') ? {
+    ok:true,json:async () => ({books:[exampleBook,{...exampleBook,title:'科學故事',isbn:'9789865730918',format:'電子書',price:189}]})
+  } : fetch(url,opts);
+  ui.get('titleMode').onclick(); ui.get('query').value = '科學';
+  await ui.get('titleLookup').listeners.submit({preventDefault(){}});
+  ui.get('candidates').children[1].onclick();
+  assert.equal(ui.get('penField').hidden,true);
+  assert.equal(checkedCategory(ui,'childCategory'),'知識');
+  ui.get('library').checked = true;
+  ui.get('library').onchange();
+  ui.get('platform').value = 'Kobo';
+  await ui.get('editor').listeners.submit({preventDefault(){},submitter:ui.get('saveNext')});
+  const b = ui.storedRecords()[0];
+  assert.equal(b.isbn,'9789865730918');
+  assert.equal(b.price,'189');
+  assert.ok(b.library && !b.pen);
+  assert.equal(ui.get('query').value,'');
+  assert.equal(ui.get('candidates').children.length,0);
+  ui.get('manualMode').onclick();
+  assert.equal(ui.get('platform').value,'Kobo');
+});
+
+test('library marker keeps list price in family, reader, category and format totals', async () => {
+  const ui = setup({initialRemoteRecords:[{...exampleBook,readers:['我','孩子'],childCategory:'故事'}]});
+  await ui.ready;
+  ui.get('list').children[0].children[0].onclick();
+  ui.get('editBook').onclick();
+  ui.get('library').checked = true;
+  ui.get('library').onchange();
+  assert.equal(ui.get('price').value,'350');
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  await ui.get('refreshRecords').onclick();
+  for (const id of ['priceTotal','myPriceTotal','childPriceTotal']) {
+    assert.equal(ui.get(id).textContent,'NT$ 350');
+  }
+  ui.get('filterChild').onclick();
+  const story = ui.get('categoryStats').children[0].children.find(b => b.textContent.startsWith('故事'));
+  assert.match(contentText(story),/NT\$ 350/);
+  assert.equal(ui.get('physicalTotal').textContent,'1 本 · NT$ 350');
+  assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 350');
+});
+
+test('family totals use edition identity, combined filters retain matching history',async () => {
+  const shared = {...exampleBook,isbn:'9789865730918',readers:['孩子'],childCategory:'故事',origin:'自購',pen:true};
+  const ui = setup({initialRemoteRecords:[
+    {...shared,paid:'280'},
+    {...shared,id:'again',isbn:'986573091X',readers:['我']},
+    {...shared,id:'ebook',format:'電子書',platform:'Kobo',origin:'圖書館',pen:false,price:'180'},
+    {...shared,id:'manual',isbn:'',price:'20',pen:false},
+  ]});
+  await ui.ready;
+  assert.equal(ui.get('priceTotal').textContent,'NT$ 550');
+  assert.equal(ui.get('physicalTotal').textContent,'2 本 · NT$ 370');
+  assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
+  assert.equal(ui.get('paidTotal').textContent,'NT$ 280');
+  assert.equal(ui.get('penTotal').textContent,'1 本');
+  ui.get('filterTopic').value = 'childCategory:故事';
+  ui.get('filterTopic').onchange();
+  assert.equal(ui.get('shelfList').children.length,3);
+  ui.get('clearShelfFilters').onclick();
+  ui.get('journalPen').checked = true; ui.get('journalPen').onchange();
+  assert.equal(ui.get('list').children.length,2);
+  ui.get('filterChild').onclick();
+  for (const [key,val] of Object.entries({Origin:'圖書館',Format:'電子書',Platform:'Kobo',Pen:'no'})) {
+    const field = ui.get('filter'+key); field.value = val; field.onchange();
+  }
+  ui.get('categoryStats').children[0].children.find(b=>b.textContent.startsWith('故事')).onclick();
+  assert.equal(ui.get('shelfList').children.length,1);
+  assert.equal(ui.get('digitalTotal').textContent,'1 本 · NT$ 180');
+  ui.get('clearShelfFilters').onclick();
+  assert.equal(ui.get('shelfList').children.length,4);
 });

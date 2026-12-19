@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
-import {parseNclRecord,parseSanminRecord,lookupSanmin,canonicalIsbn} from './books.mjs';
+import {searchTitles,parseNclRecord,parseSanminRecord,lookupSanmin,canonicalIsbn} from './books.mjs';
 import {validateRecord} from './worker.mjs';
 
 test('category and reader validation preserves legacy records and rejects unsupported values', () => {
@@ -23,6 +23,23 @@ test('NCL wildcard covers are saved with their detected type without bypassing i
   assert.throws(() => validateRecord({...book,cover:`data:image/png;base64,${jpeg}`}), /封面圖片格式/);
   const oversized = Buffer.alloc(1024 * 1024 + 1, Buffer.from([255,216,255]));
   assert.throws(() => validateRecord({...book,cover:'data:image/*;base64,' + oversized.toString('base64')}), /超過 1 MiB/);
+});
+
+test('Google title search returns version-specific metadata including an ISBN-free candidate',async t => {
+  t.mock.method(globalThis,'fetch',async url => {
+    assert.equal(new URL(url).searchParams.get('q'),'intitle:故事');
+    return Response.json({items:[
+      {volumeInfo:{title:'故事',authors:['作者'],industryIdentifiers:[{identifier:'986573091X'}]},
+        saleInfo:{isEbook:true,listPrice:{amount:200,currencyCode:'TWD'}}},
+      {volumeInfo:{title:'故事集'}}
+    ]});
+  });
+  const [ebook,other] = await searchTitles('故事');
+  assert.equal(ebook.isbn,'9789865730918');
+  assert.equal(ebook.format,'電子書');
+  assert.equal(ebook.price,200);
+  assert.equal(other.isbn,'');
+  assert.equal(other.price,'');
 });
 
 test('Sanmin verifies the product ISBN and uses list price instead of sale price', async t => {
@@ -49,6 +66,8 @@ test('NCL parser keeps the exact ISBN volume, price, ROC date and author', () =>
   <tr><td aria-label="作者">作者</td><td>暗魔師著</td></tr><tr><td aria-label="出版機構">出版機構</td><td>先創文化</td></tr>
   <tr><td aria-label="ISBN(裝訂方式)">9789862342497 (第9冊：平裝)</td><td aria-label="定價">NT$150</td></tr>
   <tr><td aria-label="ISBN(裝訂方式)">9789862342503 (第10冊：平裝)</td><td aria-label="定價">NT$170</td><td aria-label="出版年月">98/04</td></tr></table>`;
+  const versions = parseNclRecord(html.replace('第10冊：平裝','第10冊：EPUB'),null);
+  assert.deepEqual(versions.map(b => [b.isbn,b.format,b.price]),[['9789862342497','實體書',150],['9789862342503','電子書',170]]);
   const book = parseNclRecord(html,'9789862342503');
   assert.equal(book.title,'升級專家 第10冊'); assert.equal(book.price,170);
   assert.equal(book.date,'2009-04'); assert.equal(book.authors,'暗魔師著');
@@ -126,4 +145,19 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.equal(created.record.title,book.title);
   const again = await (await request('/api/records')).json();
   assert.equal(again.database_id,first.database_id);
+  const input = {title:'無書號',format:'電子書',origin:'圖書館',platform:'Kobo',pen:true};
+  const {record} = await (await request('/api/records','POST',input)).json();
+  assert.ok(record.id);
+  assert.equal(record.isbn,'');
+  assert.equal(record.library,true);
+  assert.equal(record.pen,false);
+  const data = await (await request('/api/backup')).json();
+  const restored = data.records.find(b => b.id === record.id);
+  assert.deepEqual(restored,record);
+  const copy = {...restored,id:'restored'};
+  await request('/api/records/import','POST',{records:[copy]});
+  const result = await (await request('/api/records')).json();
+  assert.deepEqual(result.records.find(b => b.id === copy.id),copy);
+  assert.equal((await request('/api/records','POST',{title:' '})).status,400);
+  assert.equal((await request('/api/records','POST',{title:'書',origin:'自購',paid:'-5'})).status,400);
 });

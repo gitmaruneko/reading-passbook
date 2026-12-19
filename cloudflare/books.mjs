@@ -18,13 +18,14 @@ export function parseNclRecord(html,isbn) {
     label:attribute(cell[1],'aria-label') || attribute(cell[1],'data-th'), text:text(cell[2]),
     image:attribute(/<img\b([^>]*)>/i.exec(cell[2])?.[1] || '','src'),
   })));
-  const fields = {};
-  for (const row of rows) if (row.length === 2 && ['書名','作者','出版機構','副書名','副標題','主題','分類','主題詞','簡介','內容簡介'].includes(row[0].label)) fields[row[0].label] = row[1].text;
+  const fields = {}, editions = [];
+  for (const row of rows) if (row.length === 2 && ['書名','作者','出版機構','副書名','副標題','主題','分類','主題詞','建議上架分類','簡介','內容簡介'].includes(row[0].label)) fields[row[0].label] = row[1].text;
   for (const row of rows) {
     const cells = Object.fromEntries(row.map(cell => [cell.label,cell]));
     const binding = cells['ISBN(裝訂方式)']?.text || '';
     const ids = binding.match(/97[89][\d-]{10,16}|\d[\d-]{8,12}[\dX]/g) || [];
-    if (!ids.some(value => canonicalIsbn(value) === canonicalIsbn(isbn))) continue;
+    const number = ids.map(canonicalIsbn).find(id => /^97[89]\d{10}$/.test(id));
+    if (!number || (isbn && number !== canonicalIsbn(isbn))) continue;
     if (!fields['書名']) throw responseError('NCL layout changed');
     const volume = /第\s*\d+\s*冊/.exec(binding)?.[0];
     let date = cells['出版年月']?.text || '';
@@ -32,15 +33,19 @@ export function parseNclRecord(html,isbn) {
     if (roc) date = `${Number(roc[1]) + 1911}-${roc[2].padStart(2,'0')}`;
     const price = /^NT\$\s*([\d,]+(?:\.\d+)?)$/.exec(cells['定價']?.text || '');
     const cover = cells['封面']?.image;
-    return {title:fields['書名'] + (volume && !fields['書名'].includes(volume) ? ' ' + volume : ''),
-      subtitle:fields['副書名'] || fields['副標題'], subjects:[fields['主題'],fields['分類'],fields['主題詞']].filter(Boolean),
+    const book = {title:fields['書名'] + (volume && !fields['書名'].includes(volume) ? ' ' + volume : ''),
+      subtitle:fields['副書名'] || fields['副標題'], subjects:[fields['主題'],fields['分類'],fields['主題詞'],fields['建議上架分類']].filter(Boolean),
       description:fields['內容簡介'] || fields['簡介'],
       authors:fields['作者'] || '', publisher:fields['出版機構'] || '', date,
       price:price ? Number(price[1].replaceAll(',','')) : '', currency:'TWD',
       cover:cover && !cover.includes('no_cover') ? new URL(cover,'https://isbn.ncl.edu.tw/NEW_ISBNNet/').href : '',
-      source:'國家圖書館', source_url:'https://isbn.ncl.edu.tw/NEW_ISBNNet/H30_SearchBooks.php?' + new URLSearchParams({Pact:'Search',Pval:canonicalIsbn(isbn)})};
+      source:'國家圖書館', source_url:'https://isbn.ncl.edu.tw/NEW_ISBNNet/H30_SearchBooks.php?' + new URLSearchParams({Pact:'Search',Pval:number})};
+    if (/EPUB|PDF|電子書|電子資源/i.test(binding)) book.format = '電子書';
+    else if (/平裝|精裝|線裝|硬頁/.test(binding)) book.format = '實體書';
+    if (isbn) return book;
+    editions.push({...book,isbn:number});
   }
-  return {};
+  return isbn ? {} : editions;
 }
 const sourceTimeoutMs = 6000;
 const responseError = message => Object.assign(new Error(message),{reason:'response'});
@@ -81,7 +86,7 @@ export async function lookupSanmin(isbn,{signal = AbortSignal.timeout(sourceTime
   if (!ids.length && !/共\s*0\s*筆|查無|沒有找到|找不到/.test(text(html))) throw responseError('Sanmin search layout changed');
   return {};
 }
-export async function lookupNcl(isbn,{signal = AbortSignal.timeout(sourceTimeoutMs)} = {}) {
+export async function lookupNcl(isbn,{title = false,signal = AbortSignal.timeout(sourceTimeoutMs)} = {}) {
   const base = 'https://isbn.ncl.edu.tw/NEW_ISBNNet/'; const cookies = new Map();
   async function read(path) {
     let url = new URL(path,base);
@@ -95,25 +100,47 @@ export async function lookupNcl(isbn,{signal = AbortSignal.timeout(sourceTimeout
     }
     throw responseError('NCL redirect limit');
   }
-  const html = await read('H30_SearchBooks.php?' + new URLSearchParams({Pact:'Search',Pval:canonicalIsbn(isbn)}));
+  const html = await read('H30_SearchBooks.php?' + new URLSearchParams({Pact:'Search',Pval:title ? isbn : canonicalIsbn(isbn)}));
   const links = [...new Set([...html.matchAll(/<a\b([^>]*)>/gi)].map(m => attribute(m[1],'href').replaceAll('&amp;','&')).filter(link => link.startsWith('main_DisplayRecord.php?')))];
   if (!links.length && !/找到\s*0\s*筆/.test(text(html))) throw responseError('NCL search layout changed');
+  if (title) {
+    const results = await Promise.allSettled(links.slice(0,5).map(async link => parseNclRecord(await read(link),null)));
+    const books = results.flatMap(result => result.value || []);
+    if (links.length && !books.length) throw responseError('NCL editions unavailable');
+    return books.slice(0,20);
+  }
   for (const link of links.slice(0,3)) { const book = parseNclRecord(await read(link),isbn); if (book.title) return book; }
   return {};
 }
-async function lookupGoogle(isbn,{signal,env}) {
-  const params = new URLSearchParams({q:'isbn:' + isbn});
+async function googleBooks(q,signal,env) {
+  const params = new URLSearchParams({q});
   if (env.GOOGLE_BOOKS_API_KEY) params.set('key',env.GOOGLE_BOOKS_API_KEY);
   const data = await (await request('https://www.googleapis.com/books/v1/volumes?' + params,{signal})).json();
-  for (const item of data.items || []) {
-    const v = item.volumeInfo || {};
-    if (!(v.industryIdentifiers || []).some(id => canonicalIsbn(id.identifier) === canonicalIsbn(isbn))) continue;
-    const sale = item.saleInfo?.listPrice || {};
-    if (v.title) return {subtitle:v.subtitle,subjects:v.categories,description:v.description?.slice(0,4000),
-      title:v.title,authors:(v.authors || []).join(', '),publisher:v.publisher || '',date:v.publishedDate || '',
-      cover:(v.imageLinks?.thumbnail || '').replace(/^http:/,'https:'),price:sale.amount ?? '',currency:sale.currencyCode || 'TWD',source:'Google Books'};
+  return data.items || [];
+}
+function googleRecord(item) {
+  const v = item.volumeInfo;
+  const sale = item.saleInfo?.listPrice || {};
+  return {subtitle:v.subtitle,subjects:v.categories,description:v.description?.slice(0,4000),
+    title:v.title,authors:(v.authors || []).join(', '),publisher:v.publisher || '',date:v.publishedDate || '',
+    cover:(v.imageLinks?.thumbnail || '').replace(/^http:/,'https:'),price:sale.amount ?? '',currency:sale.currencyCode || 'TWD',
+    source:'Google Books',...(item.saleInfo?.isEbook ? {format:'電子書'} : {})};
+}
+async function lookupGoogle(isbn,{signal,env}) {
+  for (const item of await googleBooks('isbn:' + isbn,signal,env)) {
+    if (item.volumeInfo?.title && item.volumeInfo.industryIdentifiers?.some(id => canonicalIsbn(id.identifier) === canonicalIsbn(isbn))) return googleRecord(item);
   }
   return {};
+}
+export async function searchTitles(title,env = {}) {
+  const signal = AbortSignal.timeout(14000);
+  const items = await googleBooks('intitle:' + title,AbortSignal.timeout(4500),env).catch(() => []);
+  const books = items.filter(item => item.volumeInfo?.title).map(item => {
+    const ids = item.volumeInfo.industryIdentifiers || [];
+    const isbn = ids.map(id => canonicalIsbn(id.identifier || '')).find(id => /^97[89]\d{10}$/.test(id)) || '';
+    return {...googleRecord(item),isbn};
+  });
+  return books.length ? books : lookupNcl(title,{title:true,signal});
 }
 async function lookupOpenLibrary(isbn,{signal}) {
   const key = 'ISBN:' + isbn;

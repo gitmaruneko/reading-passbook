@@ -31,6 +31,15 @@ def image_type(body):
     return None
 
 
+def with_options(value):
+    origin = value.get('origin', '圖書館' if value.get('library') is True else '未指定')
+    kind = value.get('format', '實體書')
+    return dict(value, origin=origin, library=origin == '圖書館', format=kind,
+                platform=value.get('platform', '') if kind == '電子書' else '',
+                pen=kind == '實體書' and value.get('pen') is True,
+                paid=str(value.get('paid', '')).strip())
+
+
 def validate_record(value, record_id=None):
     if not isinstance(value, dict):
         raise ValueError('Record must be an object')
@@ -42,11 +51,18 @@ def validate_record(value, record_id=None):
         record[key] = str(item).strip()
         if len(record[key]) > (1400000 if key == 'cover' else 20000):
             raise ValueError('Record field too large: ' + key)
-    if not re.fullmatch(r'(?:97[89]\d{10}|\d{9}[\dX])', record['isbn']):
+    if record['isbn'] and not re.fullmatch(r'(?:97[89]\d{10}|\d{9}[\dX])', record['isbn']):
         raise ValueError('Invalid ISBN')
     if not record['title']:
         raise ValueError('A book title is required')
-    record['library'] = value.get('library') is True
+    options = with_options(value)
+    if (options['origin'] not in ('未指定', '自購', '圖書館', '贈書', '其他')
+            or options['format'] not in ('實體書', '電子書')
+            or options['platform'] not in ('', 'Kobo', '博客來', 'Google Play 圖書')
+            or not re.fullmatch(r'(?:[0-9]{1,10}(?:\.[0-9]{1,2})?)?', options['paid'])):
+        raise ValueError('Invalid book options or payment')
+    for key in ('library', 'origin', 'format', 'platform', 'pen', 'paid'):
+        record[key] = options[key]
     record['currency'] = record['currency'] or 'TWD'
     record['reading'] = record['reading'] or '待閱讀'
     category = value.get('category')
@@ -130,7 +146,7 @@ class LibraryStore:
     def list_records(self):
         with self.connection() as db:
             rows = db.execute('SELECT payload, revision FROM records ORDER BY created_at DESC, rowid DESC').fetchall()
-        return [dict(json.loads(row['payload']), revision=row['revision']) for row in rows]
+        return [dict(with_options(json.loads(row['payload'])), revision=row['revision']) for row in rows]
 
     def save(self, value, record_id=None):
         record = validate_record(value, record_id)
@@ -141,10 +157,18 @@ class LibraryStore:
                 if type(revision) is not int:
                     raise ValueError('A record revision is required')
                 omitted = [key for key in ('adultCategory', 'childCategory') if key not in value]
-                if omitted:
+                if omitted or 'format' not in value or 'paid' not in value:
                     row = db.execute('SELECT payload FROM records WHERE id=? AND revision=?', (record_id, revision)).fetchone()
                     if row:
                         previous = json.loads(row['payload'])
+                        if 'paid' not in value:
+                            record['paid'] = previous.get('paid', '')
+                        if 'format' not in value:
+                            old = with_options(previous)
+                            for key in ('format', 'platform', 'pen'):
+                                record[key] = old[key]
+                            if 'origin' not in value and old['library'] == record['library']:
+                                record['origin'] = old['origin']
                         for key in omitted:
                             record[key] = previous.get(key, '')
                             record[key + 'At'] = previous.get(key + 'At', 0)

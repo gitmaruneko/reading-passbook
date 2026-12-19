@@ -137,8 +137,28 @@ video{display:block;width:100%;height:clamp(150px,32dvh,300px);object-fit:cover;
 .checkbox-field input{width:20px;height:20px;margin:0;padding:0;accent-color:#a44124;flex-shrink:0}
 #connectionStatus{margin:0 0 16px;font-size:14px;overflow-wrap:anywhere}
 .cover-controls{margin:16px 0;padding:14px;background:#f3ecdf;border-radius:12px}
-.cover-controls input{font-size:14px;padding:10px}
-.cover-controls button{margin-top:10px;font-size:14px;padding:9px 12px}
+.cover-controls .actions{margin:0;gap:6px}
+.cover-controls .actions button{flex:1;min-height:44px;padding:8px 5px}
+.book-options{display:flex;align-items:center;gap:clamp(12px,5vw,36px);margin-top:8px}
+.book-options label{margin:0;gap:7px;white-space:nowrap}
+:is(#photoDialog,#cropDialog){width:min(580px,94%);max-height:96dvh;background:#fffaf1;color:var(--ink);border:1px solid var(--rule);border-radius:14px;padding:18px}
+:is(#photoDialog,#cropDialog)::backdrop{background:#241b12a8}
+:is(#photoDialog,#cropDialog) .actions button{flex:1;min-height:44px;padding-inline:6px}
+#photoVideo{height:55dvh;object-fit:contain}
+#cropStage{position:relative;width:fit-content;max-width:100%;margin:24px auto;isolation:isolate;user-select:none}
+#cropImage{display:block;max-width:100%;max-height:52dvh;background:#fff}
+#cropBox{position:absolute;cursor:move;touch-action:none;outline:2px solid white;outline-offset:-2px}
+#cropStage:before{content:"";position:absolute;inset:0;pointer-events:none;background:#241b128c;clip-path:var(--shade)}
+#cropBox:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 33%,#fff8 33% 33.4%,transparent 33.4% 66%,#fff8 66% 66.4%,transparent 66.4%),linear-gradient(transparent 33%,#fff8 33% 33.4%,transparent 33.4% 66%,#fff8 66% 66.4%,transparent 66.4%);pointer-events:none}
+#cropBox button{position:absolute;width:40px;height:40px;background:none;padding:0;touch-action:none}
+#cropBox button:before{content:"";display:block;width:15px;height:15px;margin:auto;border-radius:50%;background:var(--brick);border:2px solid white;box-shadow:0 1px 4px #241b1280}
+[data-corner^=n]{top:-20px}
+[data-corner^=s]{bottom:-20px}
+[data-corner$=w]{left:-20px}
+[data-corner$=e]{right:-20px}
+[data-corner=nw],[data-corner=se]{cursor:nwse-resize}
+[data-corner=ne],[data-corner=sw]{cursor:nesw-resize}
+#cropError{color:var(--brick)}
 .cover-controls p{margin-top:8px;font-size:13px}
 button:disabled{cursor:wait;opacity:.55}
 #detailStatus{color:#9a482b;margin:12px 0;overflow-wrap:anywhere}
@@ -238,4 +258,25 @@ button:disabled{cursor:wait;opacity:.55}
 @media(max-width:520px){
   .category-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .category-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.entry-modes,.shelf-filters,.breakdown{display:grid;gap:10px}
+.entry-modes{grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:16px}
+.entry-modes button{background:#eee5d6;color:var(--ink);padding-inline:4px;min-height:46px}
+.entry-modes [aria-pressed=true]{background:var(--brick);color:white}
+#candidates button{display:flex;width:100%;align-items:center;text-align:left;white-space:normal;background:none;color:inherit;border-bottom:1px solid var(--rule);gap:16px;padding:16px 4px}
+#candidates .book-thumb{flex:none}
+#candidates strong{display:block;font:700 19px/1.5 var(--serif);color:var(--brick);margin-bottom:4px}
+#candidates span{overflow-wrap:anywhere}
+#candidates strong+span{font-size:14px;font-weight:400}
+.shelf-filters{grid-template-columns:repeat(5,minmax(0,1fr));margin:12px 0}
+.shelf-filters label{margin:0}
+.breakdown{grid-template-columns:repeat(5,1fr);border-block:1px solid var(--rule);padding:16px 0;margin:22px 0}
+.breakdown dt{font-size:14px;color:#695846}
+.breakdown dd{font:700 18px/1.6 var(--serif);color:var(--brick);overflow-wrap:anywhere}
+@media(max-width:850px){
+  .shelf-filters,.breakdown{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .shelf-filters label:first-child{grid-column:1/-1}
+  .shelf-filters select{padding-inline:6px}
+  .breakdown dd{font-size:16px}
+  .entry-modes button{font-size:14px}
 }

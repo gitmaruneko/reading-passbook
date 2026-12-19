@@ -25,6 +25,34 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.store = LibraryStore(self.temporary.name)
 
+    def test_optional_isbn_restore_and_old_client(self):
+        book = self.store.save(dict(title='小說', format='電子書', platform='Kobo', origin='圖書館', pen=True))
+        self.assertEqual(book['isbn'], '')
+        self.assertTrue(book['library'])
+        self.assertFalse(book['pen'])
+        other = self.store.save(dict(title='小說', pen=True, origin='自購', paid='199'))
+        self.assertNotEqual(book['id'], other['id'])
+        self.store.save(dict(title='修訂', library=True, revision=1), book['id'])
+        restored = Path(self.temporary.name) / 'restore'
+        restored.mkdir()
+        (restored / self.store.path.name).write_bytes(self.store.snapshot())
+        purchase, loan = LibraryStore(restored).list_records()
+        self.assertEqual((loan['format'], loan['origin'], loan['platform']), ('電子書', '圖書館', 'Kobo'))
+        self.assertEqual((purchase['paid'], purchase['pen']), ('199', True))
+        for invalid in (dict(title=' '), dict(title='書', format='x'), dict(title='書', origin='自購', paid='-1')):
+            with self.assertRaises(ValueError):
+                self.store.save(invalid)
+
+    def test_existing_payload_gets_defaults_without_rewrite(self):
+        with self.store.connection() as db:
+            for i in range(2):
+                raw = dict(BOOK, id=str(i), library=bool(i))
+                db.execute('INSERT INTO records VALUES (?,?,3,?)', (str(i), json.dumps(raw), str(i)))
+        loan, unknown = self.store.list_records()
+        self.assertEqual((loan['origin'], unknown['origin']), ('圖書館', '未指定'))
+        self.assertEqual((unknown['revision'], unknown['format'], unknown['pen']), (3, '實體書', False))
+        self.assertEqual(loan['notes'], BOOK['notes'])
+
     def test_reader_categories_survive_import_legacy_edit_and_backup(self):
         self.store.import_legacy([dict(BOOK, adultCategory='教育', childCategory='學習', adultCategoryAt=456)])
         self.store.save(dict(BOOK, revision=1), BOOK['id'])
