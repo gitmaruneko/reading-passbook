@@ -270,7 +270,7 @@ button:disabled{cursor:wait;opacity:.55}
 #candidates strong+span{font-size:14px;font-weight:400}
 .shelf-filters{grid-template-columns:repeat(5,minmax(0,1fr));margin:12px 0}
 .shelf-filters label{margin:0}
-.breakdown{grid-template-columns:repeat(5,1fr);border-block:1px solid var(--rule);padding:16px 0;margin:22px 0}
+.breakdown{grid-template-columns:repeat(4,1fr);border-block:1px solid var(--rule);padding:16px 0;margin:22px 0}
 .breakdown dt{font-size:14px;color:#695846}
 .breakdown dd{font:700 18px/1.6 var(--serif);color:var(--brick);overflow-wrap:anywhere}
 @media(max-width:850px){

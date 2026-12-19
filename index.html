@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-2"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-4"></head>
 <body>
 <header>
 <nav aria-label="主要導覽">
@@ -115,7 +115,6 @@
 <label class="checkbox-field" id="penField"><input id="pen" type="checkbox">點讀筆</label>
 </div>
 <label id="platformField" hidden>電子書平台<select id="platform"><option value="">未指定</option><option>Kobo</option><option>博客來</option><option>Google Play 圖書</option></select></label>
-<label id="paidField">實付金額（同定價幣別，選填）<input id="paid" type="number" min="0" max="9999999999.99" step="0.01" placeholder="只在購買時記一次"></label>
 <fieldset class="reader-options"><legend>閱讀者（可複選）</legend><label class="checkbox-field"><input id="readerMe" type="checkbox">我</label><label class="checkbox-field"><input id="readerChild" type="checkbox">孩子</label></fieldset>
 <p class="muted">勾選閱讀者後，每人可選一項分類。再點一次可取消。</p>
 <fieldset class="category-field" id="adultCategoryField" hidden>
@@ -156,21 +155,20 @@
 </button>
 </div>
 <p class="rate-note muted" id="shelfRateNote" hidden></p>
-<div class="shelf-filters">
+<div class="shelf-filters" hidden>
 <label>書籍分類<select id="filterTopic"><option value="">全部</option></select></label>
 <label>書籍來源<select id="filterOrigin"><option value="">全部</option><option>未指定</option><option>自購</option><option>圖書館</option><option>贈書</option><option>其他</option></select></label>
 <label>書籍形式<select id="filterFormat"><option value="">全部</option><option>實體書</option><option>電子書</option></select></label>
 <label>電子書平台<select id="filterPlatform"><option value="">全部</option><option>Kobo</option><option>博客來</option><option>Google Play 圖書</option></select></label>
 <label>支援點讀筆<select id="filterPen"><option value="">全部</option><option value="yes">是</option><option value="no">否</option></select></label>
 </div>
-<p class="muted">點選上方閱讀者可查看分類統計。下方依 ISBN 與形式計算冊數，支出依實付金額加總。</p>
+<p class="muted">點選上方閱讀者可查看分類統計。下方依 ISBN 與書籍形式統計冊數及定價。</p>
 <div id="categoryStats" hidden></div>
 <dl class="breakdown" aria-label="篩選結果統計">
 <div><dt>實體書 · 定價</dt><dd id="physicalTotal"></dd></div>
 <div><dt>電子書 · 定價</dt><dd id="digitalTotal"></dd></div>
 <div><dt>圖書館 · 定價</dt><dd id="loanTotal"></dd></div>
 <div><dt>點讀書</dt><dd id="penTotal"></dd></div>
-<div><dt>實際購書支出</dt><dd id="paidTotal"></dd></div>
 </dl>
 <p id="shelfCount" class="muted" role="status" aria-live="polite"></p><ul id="shelfList" class="book-list"></ul></div>
 </section>
@@ -208,5 +206,5 @@
 <p id="detailStatus" role="status" aria-live="polite"></p>
 <div class="actions"><button id="editBook" type="button">編輯紀錄</button><button id="deleteBook" type="button" class="secondary">刪除紀錄</button></div>
 </dialog>
-<script src="/app.js?v=20261219-3"></script>
+<script src="/app.js?v=20261219-4"></script>
 </body></html>

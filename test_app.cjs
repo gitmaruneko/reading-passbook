@@ -883,11 +883,11 @@ test('manual entry remembers successful settings only and supports ISBN-free edi
   ui.get('pen').checked = true;
   assert.equal(ui.get('library').checked,false);
   assert.equal(ui.get('ebook').checked,false);
-  ui.get('paid').value = '260';
+  ui.get('price').value = '260';
   await ui.get('editor').listeners.submit({preventDefault(){},submitter:ui.get('saveNext')});
   assert.equal(ui.storedRecords()[0].isbn,'');
   assert.ok(ui.get('readerChild').checked && ui.get('pen').checked);
-  assert.equal(ui.get('paid').value,'');
+  assert.equal(ui.get('price').value,'');
   assert.equal(checkedCategory(ui,'childCategory'),'');
   assert.equal(ui.storedRecords()[0].origin,'自購');
   ui.get('list').children[0].children[0].onclick();
@@ -896,7 +896,8 @@ test('manual entry remembers successful settings only and supports ISBN-free edi
   await ui.get('editor').listeners.submit({preventDefault(){}});
   assert.equal(ui.storedRecords().length,1);
   assert.equal(ui.storedRecords()[0].title,'新書名');
-  assert.equal(ui.storedRecords()[0].paid,'260');
+  assert.equal(ui.storedRecords()[0].price,'260');
+  assert.equal(ui.storedRecords()[0].paid,undefined);
 });
 
 test('editing a legacy book preserves unknown ownership until library is explicitly changed',async () => {
@@ -976,7 +977,9 @@ test('family totals use edition identity, combined filters retain matching histo
   assert.equal(ui.get('priceTotal').textContent,'NT$ 550');
   assert.equal(ui.get('physicalTotal').textContent,'2 本 · NT$ 370');
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
-  assert.equal(ui.get('paidTotal').textContent,'NT$ 280');
+  ui.get('list').children[0].children[0].onclick();
+  assert.doesNotMatch(contentText(ui.get('bookDetailFields')),/實付金額|280/);
+  ui.get('closeBook').onclick();
   assert.equal(ui.get('penTotal').textContent,'1 本');
   ui.get('filterTopic').value = 'childCategory:故事';
   ui.get('filterTopic').onchange();

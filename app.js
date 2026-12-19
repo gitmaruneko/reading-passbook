@@ -621,7 +621,6 @@ function fill(book) {
   activeIsbn = book.isbn || '';
   $('bookIsbn').value = activeIsbn;
   $('optionalIsbn').hidden = mode === 'isbn' && !editingId;
-  $('paid').value = book.paid ?? '';
   applyOptions(editingId ? book : {...preferences,format:book.format || preferences.format});
   fields.forEach(k => { $(k).value = String(book[k] ?? ''); });
   changedCategories.clear();
@@ -772,7 +771,6 @@ $('editor').addEventListener('submit', async e => {
   book.format = $('ebook').checked ? '電子書' : '實體書';
   book.platform = book.format === '電子書' ? $('platform').value : '';
   book.pen = book.format === '實體書' && $('pen').checked;
-  book.paid = $('paid').value;
   book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
   const original = records.find(r => r.id === editingId);
   if (original) {
@@ -920,7 +918,6 @@ function breakdown(books) {
     $(id).textContent = items.length + ' 本 · ' + money(items.reduce((sum,b) => sum + priceInCents(b),0));
   }
   $('penTotal').textContent = editions(books.filter(b => b.pen)).length + ' 本';
-  $('paidTotal').textContent = money(books.reduce((sum,b) => sum + priceInCents({price:b.paid,currency:b.currency}),0));
 }
 function renderPriceTotals() {
   const totals = {'全部':0,'我':0,'孩子':0};
@@ -928,7 +925,6 @@ function renderPriceTotals() {
   for (const book of editions(records)) totals['全部'] += priceInCents(book,missingRates);
   for (const book of records) {
     const cents = priceInCents(book,missingRates);
-    if (book.paid) priceInCents({price:book.paid,currency:book.currency},missingRates);
     for (const reader of ['我','孩子']) {
       if (book.readers?.includes(reader)) totals[reader] += cents;
     }
@@ -1080,7 +1076,6 @@ function openBook(id) {
   [['作者', book.authors], ['出版社', book.publisher], ['出版日期', book.date], ['ISBN', book.isbn],
     ['定價', priceLabel(book)], ['書籍來源',originOf(book)], ['書籍形式',book.format || '實體書'],
     book.format === '電子書' ? ['電子書平台',book.platform] : ['支援點讀筆',book.pen ? '是' : '否'],
-    ['實付金額',priceLabel({...book,price:book.paid})],
     ['筆記', book.notes]].forEach(([label, value]) => {
     const term = document.createElement('dt'); term.textContent = label;
     const content = document.createElement('dd'); content.textContent = value || '未填寫'; details.append(term, content);
@@ -1122,7 +1117,7 @@ $('backup').onclick = async () => {
   } catch (error) { connectionStatus(error.message); }
 };
 $('export').onclick = () => {
-  const keys = ['isbn', ...csvFields, 'readers', 'library','id','origin','format','platform','pen','paid'];
+  const keys = ['isbn', ...csvFields, 'readers', 'library','id','origin','format','platform','pen'];
   const quote = v => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
   const csv = '\ufeff' + [keys.join(','), ...records.map(r => keys.map(k => quote(k === 'library' ? (r.library === true ? '是' : '否') : k === 'readers' ? (r.readers || []).join('、') : r[k])).join(','))].join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
