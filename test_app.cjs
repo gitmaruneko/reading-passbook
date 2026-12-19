@@ -496,8 +496,8 @@ test('editing from the detail dialog updates the existing record', async () => {
   assert.equal(ui.get('saveBook').className,'');
   assert.equal(ui.get('saveBook').disabled,false);
   assert.equal(ui.get('editor').parentNode,ui.get('bookDialog'));
-  ui.get('editFormat').value = '電子書';
-  ui.get('editFormat').onchange();
+  ui.get('ebook').checked = true;
+  ui.get('ebook').onchange();
   ui.get('platform').value = 'Kobo';
   ui.get('cover').onload();
   assert.equal(ui.get('coverMessage').textContent,'');
@@ -997,6 +997,23 @@ test('manual entry remembers successful settings only and supports ISBN-free edi
   assert.equal(ui.storedRecords()[0].paid,undefined);
 });
 
+test('continuous ISBN entry resets the loan flag but keeps the ebook preference', async () => {
+  const ui = setup();
+  await ui.ready;
+  await vm.runInContext("lookup('9789862342503')",ui.context);
+  ui.get('library').checked = ui.get('ebook').checked = true;
+  await ui.get('editor').listeners.submit({preventDefault(){},submitter:ui.get('saveNext')});
+  await vm.runInContext("lookup('9789865730918')",ui.context);
+  assert.equal(ui.get('library').checked,false);
+  assert.equal(ui.get('ebook').checked,true);
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  const [purchase,loan] = ui.storedRecords();
+  assert.equal(purchase.origin,'自購');
+  assert.equal(purchase.library,false);
+  assert.equal(loan.origin,'圖書館');
+  assert.equal(loan.library,true);
+});
+
 test('editing a legacy book preserves unknown ownership until library is explicitly changed',async () => {
   const ui = setup({initialRemoteRecords:[{...exampleBook,library:false}]});
   await ui.ready;
@@ -1008,7 +1025,10 @@ test('editing a legacy book preserves unknown ownership until library is explici
   await ui.get('editor').listeners.submit({preventDefault(){}});
   assert.equal(ui.storedRecords()[0].origin,'未指定');
   edit();
-  ui.get('editOrigin').value = '自購';
+  ui.get('library').checked = true;
+  ui.get('library').onchange();
+  ui.get('library').checked = false;
+  ui.get('library').onchange();
   await ui.get('editor').listeners.submit({preventDefault(){}});
   assert.equal(ui.storedRecords()[0].origin,'自購');
 });
@@ -1041,7 +1061,8 @@ test('library marker keeps list price in family, reader, category and format tot
   const ui = setup({initialRemoteRecords:[{...exampleBook,readers:['我','孩子'],childCategory:'故事'}]});
   await ui.ready;
   ui.get('list').children[0].children[0].onclick();
-  ui.get('editOrigin').value = '圖書館';
+  ui.get('library').checked = true;
+  ui.get('library').onchange();
   assert.equal(ui.get('price').value,'350');
   await ui.get('editor').listeners.submit({preventDefault(){}});
   await ui.get('refreshRecords').onclick();
@@ -1053,6 +1074,22 @@ test('library marker keeps list price in family, reader, category and format tot
   assert.match(contentText(story),/NT\$ 350/);
   assert.equal(ui.get('physicalTotal').textContent,'1 本 · NT$ 350');
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 350');
+});
+
+test('a library ebook retains both flags and only its loan subtotal includes its price', async () => {
+  const ui = setup({initialRemoteRecords:[{...exampleBook,format:'電子書',origin:'自購',price:'250'}]});
+  await ui.ready;
+  ui.get('manualMode').onclick();
+  ui.get('title').value = exampleBook.title;
+  ui.get('bookIsbn').value = exampleBook.isbn;
+  ui.get('price').value = '180';
+  ui.get('library').checked = ui.get('ebook').checked = true;
+  ui.get('ebook').onchange();
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(ui.storedRecords()[0].library,true);
+  assert.equal(ui.storedRecords()[0].format,'電子書');
+  assert.equal(ui.get('digitalTotal').textContent,'1 本 · NT$ 250');
+  assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
 });
 
 test('family totals use edition identity, combined filters retain matching history',async () => {
@@ -1082,7 +1119,8 @@ test('family totals use edition identity, combined filters retain matching histo
   }
   ui.get('categoryStats').children[0].children.find(b=>b.textContent.startsWith('故事')).onclick();
   assert.equal(ui.get('shelfList').children.length,1);
-  assert.equal(ui.get('digitalTotal').textContent,'1 本 · NT$ 180');
+  assert.equal(ui.get('digitalTotal').textContent,'1 本 · NT$ 0');
+  assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
   ui.get('clearShelfFilters').onclick();
   assert.equal(ui.get('shelfList').children.length,4);
 });

@@ -285,7 +285,7 @@ button:disabled{cursor:wait;opacity:.55}
 }
 
 /* The entry form moves into the dialog for direct editing. */
-#entryPanel :is(#deleteBook,#coverPicker,.detail-option,.reader-options select){display:none}
+#entryPanel :is(#deleteBook,#coverPicker,.reader-options select){display:none}
 body:has(#bookDialog[open]){overflow:hidden}
 #bookDialog{width:min(760px,calc(100% - 16px));max-width:none;max-height:calc(100dvh - 16px);padding:16px 22px;border-radius:16px}
 #bookDialog .dialog-heading{margin:0 0 10px;border-bottom:1px solid var(--rule);padding-bottom:6px}
@@ -298,14 +298,14 @@ body:has(#bookDialog[open]){overflow:hidden}
     "authors authors authors publisher publisher publisher"
     "date date date price price price"
     "completion completion completion completion completion completion"
-    "origin origin format format extra extra"
+    "library library ebook ebook extra extra"
     "readers readers readers readers readers readers"
     "notes notes notes notes notes notes"
     "error error error error error error"
     "actions actions actions actions actions actions";
   gap:8px 14px;margin:0;padding:0;border:0
 }
-#bookDialog :is(.edithead,.category-field,#editor>p.muted,.book-options label:not(#penField)){display:none}
+#bookDialog :is(.edithead,.category-field,#editor>p.muted){display:none}
 #bookDialog label,#bookDialog #editor .reader-options,#bookDialog .completion,#bookDialog .save-actions{min-width:0;margin:0}
 #bookDialog label,#bookDialog legend{font-size:13px;color:#685849}
 #bookDialog :is(input:not([type=checkbox]),select,textarea){
@@ -323,8 +323,8 @@ body:has(#bookDialog[open]){overflow:hidden}
 #bookDialog .completion{grid-area:completion;flex-wrap:nowrap;align-items:end;justify-content:space-between}
 #bookDialog #finishedField{flex:0 1 calc(50% - 7px)}
 #bookDialog .checkbox-field{min-height:36px;gap:6px;font-size:15px;color:var(--ink)}
-#bookDialog label:has(>#editOrigin){grid-area:origin}
-#bookDialog label:has(>#editFormat){grid-area:format}
+#bookDialog label:has(>#library){grid-area:library}
+#bookDialog label:has(>#ebook){grid-area:ebook}
 #bookDialog .book-options{display:contents}
 #bookDialog #penField,#bookDialog #platformField{grid-area:extra}
 #bookDialog #editor .reader-options{grid-area:readers;display:grid;grid-template-columns:auto 1fr auto 1fr;gap:10px}

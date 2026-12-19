@@ -633,11 +633,11 @@ function updateOptions() {
   $('platformField').hidden = !digital;
   $('penField').hidden = digital;
 }
+let libraryChanged = false;
 function applyOptions(options) {
-  $('editOrigin').value = originOf(options);
-  $('editFormat').value = options.format || '實體書';
+  libraryChanged = false;
   $('ebook').checked = options.format === '電子書';
-  $('library').checked = originOf(options) === '圖書館';
+  $('library').checked = Boolean(editingId && originOf(options) === '圖書館');
   $('pen').checked = options.pen === true;
   $('platform').value = options.platform || '';
   $('readerMe').checked = (options.readers || []).includes('我');
@@ -649,10 +649,7 @@ function rememberOptions(options) {
   try { localStorage.setItem(preferenceKey,JSON.stringify(options)); } catch {}
 }
 $('ebook').onchange = updateOptions;
-$('editFormat').onchange = () => {
-  $('ebook').checked = $('editFormat').value === '電子書';
-  updateOptions();
-};
+$('library').onchange = () => { libraryChanged = true; };
 $('title').oninput = () => {
   if (editingId || mode !== 'manual') return;
   for (const {key,rules} of classifications) {
@@ -825,13 +822,17 @@ $('editor').addEventListener('submit', async e => {
   const book = {isbn, cover, source: activeSource, source_url: activeSourceUrl};
   if (editingId) { book.id = editingId; book.revision = editingRevision; }
   fields.forEach(k => book[k] = $(k).value.trim());
-  book.origin = editingId ? $('editOrigin').value : $('library').checked ? '圖書館' : '自購';
-  book.library = book.origin === '圖書館';
+  const original = records.find(r => r.id === editingId);
+  book.library = $('library').checked;
+  book.origin = book.library ? '圖書館' : '自購';
+  // Keep legacy ownership metadata when editing unrelated fields.
+  if (original && !libraryChanged && !book.library && originOf(original) !== '圖書館') {
+    book.origin = originOf(original);
+  }
   book.format = $('ebook').checked ? '電子書' : '實體書';
   book.platform = book.format === '電子書' ? $('platform').value : '';
   book.pen = book.format === '實體書' && $('pen').checked;
   book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
-  const original = records.find(r => r.id === editingId);
   if (original) {
     // Preserve the retired book type only when editing an existing record.
     if (original.category) book.category = original.category;
@@ -862,8 +863,8 @@ $('editor').addEventListener('submit', async e => {
     if (id) records = records.map(r => r.id === id ? data.record : r);
     else {
       records.unshift(data.record);
-      const {origin,format,platform,pen,readers} = book;
-      rememberOptions({origin,format,platform,pen,readers});
+      const {format,platform,pen,readers} = book;
+      rememberOptions({format,platform,pen,readers});
     }
     render();
     if (run !== editorRun) return;
@@ -968,7 +969,9 @@ function breakdown(books) {
     ['loanTotal',books.filter(b => originOf(b) === '圖書館')],
   ]) {
     const items = editions(subset);
-    $(id).textContent = items.length + ' 本 · ' + money(items.reduce((sum,b) => sum + priceInCents(b),0));
+    // Count every ebook, but deduplicate prices only among non-loans for this subtotal.
+    const priced = id === 'digitalTotal' ? editions(subset.filter(b => originOf(b) !== '圖書館')) : items;
+    $(id).textContent = items.length + ' 本 · ' + money(priced.reduce((sum,b) => sum + priceInCents(b),0));
   }
   $('penTotal').textContent = editions(books.filter(b => b.pen)).length + ' 本';
 }
