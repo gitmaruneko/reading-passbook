@@ -364,6 +364,14 @@ test('Taipei completion, continuous entry, shelf search and yearly reader totals
   await save();
   const original = ui.storedRecords()[0];
   assert.equal(original.reading,'尚未讀完');
+  for (const id of ['list','shelfList']) {
+    const button = get(id).children[0].children[0];
+    const [name,badge] = button.children[1].children;
+    assert.equal(name.textContent,'家裡的小熊');
+    assert.equal(badge.className,'unfinished-badge');
+    assert.equal(badge.textContent,'尚未讀完');
+    assert.match(button.attributes['aria-label'],/家裡的小熊，尚未讀完/);
+  }
   get('openBookshelf').onclick();
   const year = value => { get('readingYear').value = value; get('readingYear').oninput(); };
   year('2026');

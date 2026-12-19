@@ -324,7 +324,6 @@ async function loadLibrary() {
     $('connectionPanel').hidden = true; updateSaveButtons();
     connectionStatus('');
     $('logout').hidden = authProvider !== 'google';
-    $('storageLocation').textContent = '閱讀存摺 · 資料儲存在' + storageName;
     render();
     return true;
   } catch (error) {
@@ -871,7 +870,7 @@ $('editor').addEventListener('submit', async e => {
     $('candidates').replaceChildren();
     $('query').value = '';
     if (!keepGoing || $('journalView').hidden) {
-      finishEntry('已儲存至資料庫。');
+      finishEntry();
     } else if (mode !== 'isbn') {
       beginEntry(mode);
       status('已儲存，請繼續新增。');
@@ -897,16 +896,25 @@ $('editor').addEventListener('submit', async e => {
 function bookRow(book, journal = false) {
     const row = document.createElement('li'); row.className = 'book';
     const button = document.createElement('button'); button.type = 'button'; button.className = 'book-row';
-    const title = document.createElement('span'); title.className = 'book-title'; title.textContent = book.title || '未命名書籍';
-    title.title = title.textContent;
+    const title = document.createElement('span'); title.className = 'book-title';
+    const name = document.createElement('span'); name.className = 'book-name';
+    name.textContent = name.title = book.title || '未命名書籍';
+    title.append(name);
+    const pending = unfinished(book);
+    if (pending) {
+      const badge = document.createElement('span');
+      badge.className = 'unfinished-badge';
+      badge.textContent = '尚未讀完';
+      title.append(badge);
+    }
+    const description = name.textContent + (pending ? '，尚未讀完' : '');
     const date = document.createElement('span'); date.className = 'book-date'; date.textContent = book.date || '未填寫';
     date.title = '出版日：' + date.textContent;
     const readers = document.createElement('span'); readers.className = 'book-readers'; readers.textContent = (book.readers || []).join('、') || '未指定';
     readers.title = '閱讀者：' + readers.textContent;
     const price = document.createElement('span'); price.className = 'book-price'; price.textContent = priceLabel(book);
     price.title = price.textContent;
-    if (unfinished(book)) title.textContent = '〔尚未讀完〕' + title.textContent;
-    button.setAttribute('aria-label', `查看 ${title.textContent} 詳細資料，出版日 ${date.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
+    button.setAttribute('aria-label', `查看 ${description} 詳細資料，出版日 ${date.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
     button.append(thumbnail(book),title,date,readers,price);
     if (journal) {
       if (!book.readers?.length) readers.hidden = true;
@@ -916,7 +924,7 @@ function bookRow(book, journal = false) {
         book.format === '電子書' ? book.platform || '電子書' : book.pen ? '點讀書' : ''].filter(Boolean).join(' · ');
       origin.title = origin.textContent;
       button.append(origin);
-      button.setAttribute('aria-label', `查看 ${title.textContent} 詳細資料，來源 ${origin.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
+      button.setAttribute('aria-label', `查看 ${description} 詳細資料，來源 ${origin.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
     }
     button.value = book.id;
     button.onclick = () => openBook(book.id,{

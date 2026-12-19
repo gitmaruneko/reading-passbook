@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-11"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-13"></head>
 <body>
 <header>
 <nav aria-label="主要導覽">
@@ -144,12 +144,10 @@
 <ul id="list" class="book-list"></ul></section>
 </div>
 <section id="bookshelfView" hidden aria-labelledby="shelfHeading">
-<div class="shelf-heading"><h2 id="shelfHeading">我的書冊</h2></div>
-<div class="collection">
-<div class="asset-heading">
-<h3 class="totals-heading">全部書籍資產總計</h3>
+<div class="shelf-heading"><h2 id="shelfHeading">我的書冊</h2>
 <button id="clearShelfFilters" type="button" class="secondary" hidden>清除篩選</button>
 </div>
+<div class="collection">
 <p id="shelfStatus" class="muted" role="status" aria-live="polite"></p>
 <div class="price-totals" role="group" aria-label="依閱讀者篩選書籍">
 <button type="button" id="filterMe" class="price-total" aria-pressed="false" aria-controls="categoryStats shelfList">
@@ -172,7 +170,6 @@
 <label>電子書平台<select id="filterPlatform"><option value="">全部</option><option>Kobo</option><option>博客來</option><option>Google Play 圖書</option></select></label>
 <label>支援點讀筆<select id="filterPen"><option value="">全部</option><option value="yes">是</option><option value="no">否</option></select></label>
 </div>
-<p class="muted">點選上方閱讀者可查看分類統計。下方依 ISBN 與書籍形式統計冊數及定價。借閱的電子書計入電子書冊數，定價只列在圖書館。</p>
 <div id="categoryStats" hidden></div>
 <dl class="breakdown" aria-label="篩選結果統計">
 <div><dt>實體書 · 定價</dt><dd id="physicalTotal"></dd></div>
@@ -183,7 +180,7 @@
 <label>搜尋書冊<input id="shelfSearch" type="search" placeholder="輸入部分書名或 ISBN"></label>
 <p id="shelfCount" class="muted" role="status" aria-live="polite"></p><ul id="shelfList" class="book-list"></ul></div>
 </section>
-</main><footer id="storageLocation">閱讀存摺 · 正在確認儲存位置</footer>
+</main>
 <dialog id="photoDialog" aria-labelledby="photoHeading">
 <h3 id="photoHeading">拍攝封面</h3>
 <video id="photoVideo" autoplay muted playsinline></video>
@@ -213,5 +210,5 @@
 <dialog id="bookDialog" aria-labelledby="bookHeading">
 <div class="dialog-heading"><h2 id="bookHeading">書籍資料</h2><button id="closeBook" type="button" aria-label="關閉書籍資料" autofocus>×</button></div>
 </dialog>
-<script src="/app.js?v=20261219-11"></script>
+<script src="/app.js?v=20261219-13"></script>
 </body></html>
