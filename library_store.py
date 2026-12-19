@@ -65,6 +65,12 @@ def validate_record(value, record_id=None):
         record[key] = options[key]
     record['currency'] = record['currency'] or 'TWD'
     record['reading'] = record['reading'] or '待閱讀'
+    if record['reading'] == '已讀完' and value.get('finishedDate') not in (None, ''):
+        finished = value['finishedDate']
+        if not isinstance(finished, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', finished):
+            raise ValueError('Invalid completion date')
+        datetime.fromisoformat(finished)
+        record['finishedDate'] = finished
     category = value.get('category')
     if category is not None and category not in ('', '繪本', '其他書籍'):
         raise ValueError('Invalid book category')
@@ -157,10 +163,14 @@ class LibraryStore:
                 if type(revision) is not int:
                     raise ValueError('A record revision is required')
                 omitted = [key for key in ('adultCategory', 'childCategory') if key not in value]
-                if omitted or 'format' not in value or 'paid' not in value:
+                if omitted or 'format' not in value or 'paid' not in value or 'finishedDate' not in value:
                     row = db.execute('SELECT payload FROM records WHERE id=? AND revision=?', (record_id, revision)).fetchone()
                     if row:
                         previous = json.loads(row['payload'])
+                        if 'reading' not in value:
+                            record['reading'] = previous.get('reading', record['reading'])
+                        if 'finishedDate' not in value and record['reading'] == '已讀完' and previous.get('finishedDate'):
+                            record['finishedDate'] = previous['finishedDate']
                         if 'paid' not in value:
                             record['paid'] = previous.get('paid', '')
                         if 'format' not in value:

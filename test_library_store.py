@@ -25,6 +25,19 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.store = LibraryStore(self.temporary.name)
 
+    def test_completion_backup_and_old_client(self):
+        self.store.import_legacy([dict(BOOK, reading='已讀完', finishedDate='2024-02-29')])
+        self.store.save(dict(BOOK, revision=1, title='新書名'), BOOK['id'])
+        restored = Path(self.temporary.name) / 'restored'
+        restored.mkdir()
+        (restored / self.store.path.name).write_bytes(self.store.snapshot())
+        book, = LibraryStore(restored).list_records()
+        self.assertEqual(book['finishedDate'], '2024-02-29')
+        with self.assertRaises(ValueError):
+            self.store.save(dict(book, finishedDate='2025-02-29'), book['id'])
+        pending = self.store.save(dict(book, reading='尚未讀完'), book['id'])
+        self.assertNotIn('finishedDate', pending)
+
     def test_optional_isbn_restore_and_old_client(self):
         book = self.store.save(dict(title='小說', format='電子書', platform='Kobo', origin='圖書館', pen=True))
         self.assertEqual(book['isbn'], '')

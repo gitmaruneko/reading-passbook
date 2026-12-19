@@ -178,7 +178,7 @@ function finishEntry(message = '') {
   const position = editPosition;
   setEntryOpen(false);
   editPosition = null;
-  if (position?.listId === 'shelfList') showShelf();
+  if (position && position.listId !== 'list') showShelf();
   collectionStatus(message);
   if (position) restoreBookPosition(position);
   else $('addBook').focus({preventScroll:true});
@@ -236,6 +236,8 @@ function clearLibrary() {
   lookupController?.abort();
   databaseConnected = false;
   records = [];
+  $('shelfSearch').value = '';
+  $('readingYear').value = taiwanToday().slice(0,4);
   editingId = editingRevision = null;
   activeIsbn = coverUrl = '';
   $('cover').onload = $('cover').onerror = null;
@@ -640,8 +642,22 @@ $('title').oninput = () => {
   }
 };
 let initialPrice = '';
+function taiwanToday() {
+  return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(Date.now());
+}
+function unfinished(book) {
+  return ['尚未讀完','待閱讀','閱讀中'].includes(book.reading);
+}
+function setCompletion(pending,date) {
+  $('unfinished').checked = pending;
+  $('finishedField').hidden = $('finishedDate').disabled = pending;
+  $('finishedDate').value = pending ? '' : date;
+  $('finishedDate').required = !pending && Boolean(date);
+}
+$('unfinished').onchange = () => setCompletion($('unfinished').checked,taiwanToday());
 function fill(book) {
   editorRun++;
+  setCompletion(Boolean(editingId && unfinished(book)),editingId ? book.finishedDate || '' : taiwanToday());
   activeIsbn = book.isbn || '';
   $('bookIsbn').value = activeIsbn;
   $('optionalIsbn').hidden = mode === 'isbn' && !editingId;
@@ -788,7 +804,7 @@ $('editor').addEventListener('submit', async e => {
   }
   const cover = isbn !== activeIsbn && coverUrl === coverEndpoint(activeIsbn)
     ? (isbn ? coverEndpoint(isbn) : '') : coverUrl;
-  const book = {isbn, reading:'已讀完', cover, source: activeSource, source_url: activeSourceUrl};
+  const book = {isbn, cover, source: activeSource, source_url: activeSourceUrl};
   if (editingId) { book.id = editingId; book.revision = editingRevision; }
   fields.forEach(k => book[k] = $(k).value.trim());
   book.library = $('library').checked;
@@ -803,10 +819,13 @@ $('editor').addEventListener('submit', async e => {
     if (!libraryChanged && !book.library && !original.library) book.origin = originOf(original);
     // Preserve the retired book type only when editing an existing record.
     if (original.category) book.category = original.category;
-    book.reading = original.reading || book.reading;
     if (book.currency === currencyCode(original.currency)) book.currency = original.currency;
     if (book.price === initialPrice) book.price = original.price ?? '';
   }
+  const pending = $('unfinished').checked;
+  book.reading = pending ? '尚未讀完' : '已讀完';
+  book.finishedDate = pending ? '' : $('finishedDate').value;
+  if (original?.reading && pending === unfinished(original) && !book.finishedDate) book.reading = original.reading;
   for (const {reader,key} of classifications) {
     book[key] = book.readers.includes(reader)
       ? categoryInputs[key].find(input => input.checked)?.value || ''
@@ -869,6 +888,7 @@ function bookRow(book, journal = false) {
     readers.title = '閱讀者：' + readers.textContent;
     const price = document.createElement('span'); price.className = 'book-price'; price.textContent = priceLabel(book);
     price.title = price.textContent;
+    if (unfinished(book)) title.textContent = '〔尚未讀完〕' + title.textContent;
     button.setAttribute('aria-label', `查看 ${title.textContent} 詳細資料，出版日 ${date.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
     button.append(thumbnail(book),title,date,readers,price);
     if (journal) {
@@ -1010,7 +1030,36 @@ $('filterTopic').onchange = () => {
 };
 const filterIds = ['filterOrigin','filterFormat','filterPlatform','filterPen'];
 for (const id of filterIds) $(id).onchange = renderShelf;
+$('readingYear').value = taiwanToday().slice(0,4);
+$('readingYear').oninput = renderAnnual;
+function matchesReader(book) {
+  return !shelfFilters.readers.length || shelfFilters.readers.some(reader => book.readers?.includes(reader));
+}
+function renderAnnual() {
+  const year = $('readingYear').value;
+  const list = $('annualList');
+  list.replaceChildren();
+  if (!/^[0-9]{1,4}$/.test(year) || !Number(year)) {
+    $('annualCount').textContent = '請輸入年份';
+    return;
+  }
+  const prefix = year.padStart(4,'0') + '-';
+  const books = records.filter(book => matchesReader(book) && book.reading === '已讀完' &&
+    book.finishedDate?.startsWith(prefix)).sort((a,b) => b.finishedDate.localeCompare(a.finishedDate));
+  $('annualCount').textContent = year + ' 年讀完 ' + books.length + ' 冊 · 書單';
+  books.forEach((book,index) => {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.value = book.id;
+    button.textContent = book.finishedDate.slice(5) + '　' + book.title;
+    button.onclick = () => openBook(book.id,{listId:'annualList',id:book.id,index,top:button.getBoundingClientRect().top});
+    item.append(button);
+    list.append(item);
+  });
+}
 function renderShelf() {
+  renderAnnual();
   for (const [id,reader] of Object.entries(readerButtons)) {
     $(id).setAttribute('aria-pressed',String(shelfFilters.readers.includes(reader)));
   }
@@ -1021,19 +1070,27 @@ function renderShelf() {
   const eligible = records.filter(book =>
     (!origin || originOf(book) === origin) && (!format || (book.format || '實體書') === format) &&
     (!platform || book.platform === platform) && (!pen || Boolean(book.pen) === (pen === 'yes')) &&
-    (!shelfFilters.readers.length || shelfFilters.readers.some(reader => book.readers?.includes(reader)))
+    matchesReader(book)
   );
   renderCategoryStats(eligible);
   const selected = topic ? eligible.filter(book => book.readers?.includes(topic.reader) && (book[topic.key] || '') === topic.name) : eligible;
   breakdown(selected);
-  $('shelfCount').textContent = `顯示 ${selected.length} 本 · 全部 ${records.length} 本`;
+  $('shelfSearch').oninput = () => renderSearchResults(selected);
+  renderSearchResults(selected);
+}
+function renderSearchResults(selected) {
+  const query = $('shelfSearch').value.trim().toLowerCase();
+  const isbn = normalize(query);
+  const results = query ? selected.filter(book => book.title.toLowerCase().includes(query) ||
+    (isbn && normalize(book.isbn || '').includes(isbn))) : selected;
+  $('shelfCount').textContent = `顯示 ${results.length} 本 · 全部 ${records.length} 本`;
   const list = $('shelfList'); list.replaceChildren();
-  if (!selected.length) {
+  if (!results.length) {
     const empty = document.createElement('li'); empty.className = 'empty';
     empty.textContent = records.length ? '沒有符合條件的書籍，試試其他選項或清除篩選。' : '書冊還是空的，先新增一本書吧。';
     list.append(empty);
   }
-  selected.forEach(book => list.append(bookRow(book)));
+  results.forEach(book => list.append(bookRow(book)));
 }
 function showJournal() {
   $('journalView').hidden = false; $('bookshelfView').hidden = true;
@@ -1094,6 +1151,7 @@ function openBook(id,position = null) {
   $('bookDetailCover').replaceChildren(thumbnail(book));
   const details = $('bookDetailFields'); details.replaceChildren();
   [['作者', book.authors], ['出版社', book.publisher], ['出版日期', book.date], ['ISBN', book.isbn],
+    ['閱讀狀態',unfinished(book) ? '尚未讀完' : book.reading], ['讀完日期',book.finishedDate],
     ['定價', priceLabel(book)], ['書籍來源',originOf(book)], ['書籍形式',book.format || '實體書'],
     book.format === '電子書' ? ['電子書平台',book.platform] : ['支援點讀筆',book.pen ? '是' : '否'],
     ['筆記', book.notes]].forEach(([label, value]) => {
@@ -1142,7 +1200,7 @@ $('backup').onclick = async () => {
   } catch (error) { connectionStatus(error.message); }
 };
 $('export').onclick = () => {
-  const keys = ['isbn', ...csvFields, 'readers', 'library','id','origin','format','platform','pen'];
+  const keys = ['isbn', ...csvFields, 'readers', 'library','id','origin','format','platform','pen','finishedDate'];
   const quote = v => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
   const csv = '\ufeff' + [keys.join(','), ...records.map(r => keys.map(k => quote(k === 'library' ? (r.library === true ? '是' : '否') : k === 'readers' ? (r.readers || []).join('、') : r[k])).join(','))].join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));

@@ -49,6 +49,14 @@ export function validateRecord(value, id) {
       || !['','Kobo','博客來','Google Play 圖書'].includes(book.platform)
       || !/^(?:\d{1,10}(?:\.\d{1,2})?)?$/.test(book.paid)) throw error('書籍選項或實付金額不正確');
   book.currency ||= 'TWD'; book.reading ||= '待閱讀';
+  const finished = value.finishedDate;
+  if (book.reading === '已讀完' && finished != null && finished !== '') {
+    if (typeof finished !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(finished) || finished.startsWith('0000') ||
+        !Number.isFinite(Date.parse(finished)) || new Date(finished).toISOString().slice(0,10) !== finished) {
+      throw error('讀完日期不正確');
+    }
+    book.finishedDate = finished;
+  }
   if (value.category != null && !['','繪本','其他書籍'].includes(value.category)) throw error('書籍分類不正確');
   if (value.readers != null && (!Array.isArray(value.readers) || value.readers.length > 2 || value.readers.some(reader => !['我','孩子'].includes(reader)))) throw error('閱讀者不正確');
   book.category = value.category || '';
@@ -248,10 +256,14 @@ export default {
           if (!Number.isInteger(value.revision)) throw error('紀錄版本不正確');
           // Clients loaded before the category upgrade omit these keys on edit.
           const omitted = ['adultCategory','childCategory'].filter(key => !(key in value));
-          if (omitted.length || !('format' in value) || !('paid' in value)) {
+          if (omitted.length || !('format' in value) || !('paid' in value) || !('finishedDate' in value)) {
             const row = await env.DB.prepare('SELECT payload FROM records WHERE id=? AND revision=?').bind(book.id,value.revision).first();
             if (row) {
               const previous = JSON.parse(row.payload);
+              if (!('reading' in value)) book.reading = previous.reading || book.reading;
+              if (!('finishedDate' in value) && book.reading === '已讀完' && previous.finishedDate) {
+                book.finishedDate = previous.finishedDate;
+              }
               if (!('paid' in value)) book.paid = previous.paid ?? '';
               if (!('format' in value)) {
                 const old = withOptions(previous);

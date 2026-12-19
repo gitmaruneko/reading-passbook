@@ -109,10 +109,11 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.doesNotMatch(cookie,new RegExp(code));
   const first = await (await request('/api/records')).json();
   assert.equal(first.storage,'cloudflare-d1'); assert.equal(first.records.length,0);
-  const book = {id:'old-id',isbn:'9789865730918',title:'戰爭來的那天',library:true,price:'340',notes:'原始筆記',adultCategory:'人文',childCategory:'故事',childCategoryAt:123,category:'繪本',readers:['我','孩子']};
+  const book = {id:'old-id',isbn:'9789865730918',title:'戰爭來的那天',library:true,price:'340',notes:'原始筆記',adultCategory:'人文',childCategory:'故事',childCategoryAt:123,category:'繪本',readers:['我','孩子'],
+    reading:'已讀完',finishedDate:'2024-02-29'};
   assert.equal((await (await request('/api/records/import','POST',{records:[book]})).json()).imported,1);
   assert.equal((await (await request('/api/records/import','POST',{records:[book]})).json()).imported,0);
-  const {adultCategory,childCategory,childCategoryAt,...legacy} = book;
+  const {adultCategory,childCategory,childCategoryAt,finishedDate,...legacy} = book;
   const saved = await (await request('/api/records/old-id','PUT',{...legacy,revision:1,notes:'已更新'})).json();
   assert.equal(saved.record.revision,2); assert.equal(saved.record.library,true);
   assert.equal(saved.record.category,'繪本'); assert.deepEqual(saved.record.readers,['我','孩子']);
@@ -128,6 +129,10 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   const backupResponse = await request('/api/backup');
   assert.match(backupResponse.headers.get('Content-Disposition'),/\.json/);
   const backup = await backupResponse.json();
+  assert.equal(backup.records[0].finishedDate,'2024-02-29');
+  assert.equal(validateRecord(backup.records[0]).finishedDate,'2024-02-29');
+  assert.throws(() => validateRecord({...book,finishedDate:'2025-02-29'}));
+  assert.equal(validateRecord({...book,reading:'尚未讀完'}).finishedDate,undefined);
   assert.equal(backup.records[0].notes,'已更新'); assert.equal(backup.covers.length,1);
   assert.equal(backup.records[0].adultCategory,adultCategory);
   assert.equal(backup.records[0].childCategory,childCategory);
@@ -145,7 +150,7 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.equal(created.record.title,book.title);
   const again = await (await request('/api/records')).json();
   assert.equal(again.database_id,first.database_id);
-  const input = {title:'無書號',format:'電子書',origin:'圖書館',platform:'Kobo',pen:true};
+  const input = {title:'無書號',format:'電子書',origin:'圖書館',platform:'Kobo',pen:true,reading:'已讀完',finishedDate:'2025-12-31'};
   const {record} = await (await request('/api/records','POST',input)).json();
   assert.ok(record.id);
   assert.equal(record.isbn,'');
@@ -153,6 +158,7 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   assert.equal(record.pen,false);
   const data = await (await request('/api/backup')).json();
   const restored = data.records.find(b => b.id === record.id);
+  assert.equal(restored.finishedDate,'2025-12-31');
   assert.deepEqual(restored,record);
   const copy = {...restored,id:'restored'};
   await request('/api/records/import','POST',{records:[copy]});

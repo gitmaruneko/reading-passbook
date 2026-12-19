@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-5"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-7"></head>
 <body>
 <header>
 <nav aria-label="主要導覽">
@@ -104,6 +104,10 @@
 <p id="coverMessage" class="muted" aria-live="polite"></p>
 </div>
 <label>書名<input id="title" required></label>
+<div class="completion">
+<label class="checkbox-field"><input id="unfinished" type="checkbox">尚未讀完</label>
+<label id="finishedField">讀完日期<input id="finishedDate" type="date" min="0001-01-01" max="9999-12-31"></label>
+</div>
 <label id="optionalIsbn">ISBN（選填）<input id="bookIsbn" maxlength="24" autocomplete="off"></label>
 <label>作者<input id="authors"></label>
 <label>出版社<input id="publisher"></label>
@@ -154,6 +158,11 @@
 </button>
 </div>
 <p class="rate-note muted" id="shelfRateNote" hidden></p>
+<div class="annual">
+<label>讀完年份<input id="readingYear" type="number" inputmode="numeric" min="1" max="9999" required></label>
+<details><summary id="annualCount" aria-live="polite"></summary>
+<ul id="annualList" class="book-list"></ul></details>
+</div>
 <div class="shelf-filters" hidden>
 <label>書籍分類<select id="filterTopic"><option value="">全部</option></select></label>
 <label>書籍來源<select id="filterOrigin"><option value="">全部</option><option>未指定</option><option>自購</option><option>圖書館</option><option>贈書</option><option>其他</option></select></label>
@@ -169,6 +178,7 @@
 <div><dt>圖書館 · 定價</dt><dd id="loanTotal"></dd></div>
 <div><dt>點讀書</dt><dd id="penTotal"></dd></div>
 </dl>
+<label>搜尋書冊<input id="shelfSearch" type="search" placeholder="輸入部分書名或 ISBN"></label>
 <p id="shelfCount" class="muted" role="status" aria-live="polite"></p><ul id="shelfList" class="book-list"></ul></div>
 </section>
 </main><footer id="storageLocation">閱讀存摺 · 正在確認儲存位置</footer>
@@ -205,5 +215,5 @@
 <p id="detailStatus" role="status" aria-live="polite"></p>
 <div class="actions"><button id="editBook" type="button">編輯</button><button id="deleteBook" type="button" class="secondary">刪除</button></div>
 </dialog>
-<script src="/app.js?v=20261219-6"></script>
+<script src="/app.js?v=20261219-7"></script>
 </body></html>
