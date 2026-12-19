@@ -428,6 +428,12 @@ test('editing from the detail dialog updates the existing record', async () => {
   assert.equal(ui.get('bookDialog').open, false);
   assert.equal(ui.get('editor').hidden, false);
   assert.equal(ui.get('title').value, exampleBook.title);
+  assert.equal(ui.get('entryTitle').textContent,'編輯');
+  assert.equal(ui.get('saveBook').textContent,'儲存修改');
+  assert.equal(ui.get('saveBook').className,'');
+  assert.equal(ui.get('saveBook').disabled,false);
+  ui.get('cover').onload();
+  assert.equal(ui.get('coverMessage').textContent,'');
   ui.get('price').value = '300';
   await ui.get('editor').listeners.submit({preventDefault() {}});
   assert.equal(ui.storedRecords().length, 1);
@@ -985,8 +991,7 @@ test('family totals use edition identity, combined filters retain matching histo
   ui.get('filterTopic').onchange();
   assert.equal(ui.get('shelfList').children.length,3);
   ui.get('clearShelfFilters').onclick();
-  ui.get('journalPen').checked = true; ui.get('journalPen').onchange();
-  assert.equal(ui.get('list').children.length,2);
+  assert.equal(ui.get('list').children.length,4);
   ui.get('filterChild').onclick();
   for (const [key,val] of Object.entries({Origin:'圖書館',Format:'電子書',Platform:'Kobo',Pen:'no'})) {
     const field = ui.get('filter'+key); field.value = val; field.onchange();

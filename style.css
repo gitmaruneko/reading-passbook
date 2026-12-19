@@ -159,7 +159,7 @@ video{display:block;width:100%;height:clamp(150px,32dvh,300px);object-fit:cover;
 [data-corner=nw],[data-corner=se]{cursor:nwse-resize}
 [data-corner=ne],[data-corner=sw]{cursor:nesw-resize}
 #cropError{color:var(--brick)}
-.cover-controls p{margin-top:8px;font-size:13px}
+.cover-controls p:not(:empty){margin-top:8px;font-size:13px}
 button:disabled{cursor:wait;opacity:.55}
 #detailStatus{color:#9a482b;margin:12px 0;overflow-wrap:anywhere}
 #googleButton{margin:18px 0 12px;min-height:44px}

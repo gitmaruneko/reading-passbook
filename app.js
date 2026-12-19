@@ -417,7 +417,7 @@ function previewCover() {
     return;
   }
   $('cover').hidden = false; $('coverMessage').textContent = '正在載入封面…';
-  $('cover').onload = () => { $('coverMessage').textContent = '封面已載入；也可選取自己的照片。'; };
+  $('cover').onload = () => { $('coverMessage').textContent = ''; };
   setCoverImage($('cover'), coverUrl, activeIsbn, () => {
     $('cover').hidden = true; $('coverMessage').textContent = '目前來源沒有封面，可拍照或選取圖片補上。';
   });
@@ -644,12 +644,13 @@ function fill(book) {
     link.href = book.source_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
     link.textContent = book.source; $('source').replaceChildren(link);
   }
-  $('entryTitle').textContent = editingId ? '編輯紀錄' : '新增書籍';
+  $('entryTitle').textContent = editingId ? '編輯' : '新增書籍';
   $('scanTools').hidden = $('titleTools').hidden = true;
   $('entryModes').hidden = Boolean(editingId) || mode !== 'manual';
   $('saveNext').hidden = Boolean(editingId);
   $('isbnSummary').hidden = Boolean(editingId) || mode === 'manual';
   $('changeIsbn').textContent = mode === 'title' ? '重選版本' : '重新輸入';
+  $('saveBook').className = editingId ? '' : 'secondary';
   $('saveBook').textContent = editingId ? '儲存修改' : '儲存並完成';
   $('confirmedIsbn').textContent = activeIsbn ? 'ISBN ' + activeIsbn : '無 ISBN';
   $('saveError').textContent = '';
@@ -864,21 +865,10 @@ function bookRow(book, journal = false) {
 function render() {
   $('count').textContent = records.length;
   renderPriceTotals();
-  renderHistory();
-  renderShelf();
-}
-$('journalPen').onchange = renderHistory;
-function renderHistory() {
   const list = $('list'); list.replaceChildren();
-  const history = $('journalPen').checked ? records.filter(b => b.pen) : records;
-  if (!history.length && records.length) {
-    const empty = document.createElement('li');
-    empty.className = 'empty';
-    empty.textContent = '沒有點讀書紀錄。';
-    list.append(empty);
-  }
   if (!records.length) { const p = document.createElement('li'); p.className = 'empty'; p.textContent = '還沒有書籍。掃描第一本書開始記錄吧。'; list.append(p); }
-  history.forEach(book => list.append(bookRow(book, true)));
+  records.forEach(book => list.append(bookRow(book, true)));
+  renderShelf();
 }
 function currencyCode(value) {
   const code = String(value || '').trim().toUpperCase();
