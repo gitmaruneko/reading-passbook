@@ -38,6 +38,20 @@ class StoreTests(unittest.TestCase):
         pending = self.store.save(dict(book, reading='尚未讀完'), book['id'])
         self.assertNotIn('finishedDate', pending)
 
+    def test_year_only_and_unknown_dates_round_trip(self):
+        self.store.import_legacy([dict(BOOK, reading='已讀完', finishedDate='2021')])
+        restored = Path(self.temporary.name) / 'restored'
+        restored.mkdir()
+        (restored / self.store.path.name).write_bytes(self.store.snapshot())
+        book, = LibraryStore(restored).list_records()
+        self.assertEqual(book['finishedDate'], '2021')
+        for invalid in ('0000', '202', '2024-12', '2024-02-30'):
+            with self.assertRaises(ValueError):
+                self.store.save(dict(book, finishedDate=invalid), book['id'])
+        cleared = self.store.save(dict(book, finishedDate=''), book['id'])
+        self.assertEqual(cleared['reading'], '已讀完')
+        self.assertNotIn('finishedDate', cleared)
+
     def test_optional_isbn_restore_and_old_client(self):
         book = self.store.save(dict(title='小說', format='電子書', platform='Kobo', origin='圖書館', pen=True))
         self.assertEqual(book['isbn'], '')

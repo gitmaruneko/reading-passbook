@@ -335,6 +335,57 @@ const exampleBook = {id: 'book-1', isbn: '9789862942086', title: '爸爸成為�
   reading: '待閱讀', notes: '詳細筆記只在點開後顯示', cover: 'https://example.com/cover.jpg'};
 const contentText = element => element.textContent + element.children.map(contentText).join('');
 
+test('backfill keeps unknown dates within a batch and counts only the specified year',async () => {
+  const ui = setup();
+  await ui.ready;
+  const get = ui.get;
+  const save = submitter => get('editor').listeners.submit({preventDefault(){},submitter});
+  await vm.runInContext("lookup('9789862342503')",ui.context);
+  const today = get('finishedDate').value;
+  get('unknownDate').checked = true;
+  get('unknownDate').onchange();
+  assert.equal(get('finishedDate').value,'');
+  await save(get('saveNext'));
+  assert.equal(ui.storedRecords()[0].reading,'已讀完');
+  assert.ok(!ui.storedRecords()[0].finishedDate);
+  assert.doesNotMatch(contentText(get('list')),/尚未讀完/);
+  await vm.runInContext("lookup('9789865730918')",ui.context);
+  assert.equal(get('unknownDate').checked,true);
+  assert.equal(get('finishedDate').disabled,true);
+  get('finishedYear').value = '0000';
+  await save();
+  assert.equal(ui.storedRecords().length,1);
+  get('finishedYear').value = '2021';
+  get('title').value = '以前讀的書';
+  await save(get('saveNext'));
+  assert.equal(ui.storedRecords()[0].finishedDate,'2021');
+  assert.equal(get('annualList').children.length,0);
+  await vm.runInContext("lookup('9789862942086')",ui.context);
+  assert.equal(get('unknownDate').checked,true);
+  assert.equal(get('finishedYear').value,'');
+  get('closeEntry').onclick();
+  await vm.runInContext("lookup('9789862942086')",ui.context);
+  assert.equal(get('unknownDate').checked,false);
+  assert.equal(get('finishedDate').value,today);
+  get('closeEntry').onclick();
+  get('readingYear').value = '2021';
+  get('readingYear').oninput();
+  assert.equal(get('annualList').children.length,1);
+  assert.match(contentText(get('annualList')),/月日不詳.*以前讀的書/);
+  get('annualList').children[0].children[0].onclick();
+  assert.equal(get('unknownDate').checked,true);
+  assert.equal(get('finishedYear').value,'2021');
+  get('notes').value = '補登';
+  await save();
+  assert.equal(ui.storedRecords()[0].finishedDate,'2021');
+  get('annualList').children[0].children[0].onclick();
+  get('finishedYear').value = '';
+  await save();
+  assert.equal(get('annualList').children.length,0);
+  assert.equal(ui.storedRecords()[0].reading,'已讀完');
+  assert.equal(ui.storedRecords().length,2);
+});
+
 test('Taipei completion, continuous entry, shelf search and yearly reader totals use one record per book', async () => {
   const ui = setup({initialRemoteRecords:[{...exampleBook,reading:'已讀完',date:'1970-01-01'}]});
   await ui.ready;

@@ -51,8 +51,8 @@ export function validateRecord(value, id) {
   book.currency ||= 'TWD'; book.reading ||= '待閱讀';
   const finished = value.finishedDate;
   if (book.reading === '已讀完' && finished != null && finished !== '') {
-    if (typeof finished !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(finished) || finished.startsWith('0000') ||
-        !Number.isFinite(Date.parse(finished)) || new Date(finished).toISOString().slice(0,10) !== finished) {
+    if (typeof finished !== 'string' || !/^(?!0000)\d{4}(?:-\d{2}-\d{2})?$/.test(finished) ||
+        (finished.length > 4 && (!Number.isFinite(Date.parse(finished)) || new Date(finished).toISOString().slice(0,10) !== finished))) {
       throw error('讀完日期不正確');
     }
     book.finishedDate = finished;

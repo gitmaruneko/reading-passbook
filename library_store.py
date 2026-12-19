@@ -67,9 +67,10 @@ def validate_record(value, record_id=None):
     record['reading'] = record['reading'] or '待閱讀'
     if record['reading'] == '已讀完' and value.get('finishedDate') not in (None, ''):
         finished = value['finishedDate']
-        if not isinstance(finished, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', finished):
+        if not isinstance(finished, str) or not re.fullmatch(r'(?!0000)[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?', finished):
             raise ValueError('Invalid completion date')
-        datetime.fromisoformat(finished)
+        if len(finished) > 4:
+            datetime.fromisoformat(finished)
         record['finishedDate'] = finished
     category = value.get('category')
     if category is not None and category not in ('', '繪本', '其他書籍'):

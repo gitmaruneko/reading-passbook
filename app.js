@@ -171,6 +171,7 @@ function restoreBookPosition({listId,id,index,top}) {
   window.scrollBy(0,button.getBoundingClientRect().top - top);
 }
 function setEntryOpen(open) {
+  if (!open) continueUnknownDate = false;
   $('entryPanel').hidden = !open;
   $('journalIntro').hidden = $('journalLedger').hidden = $('recentBooks').hidden = open;
   $('addBook').setAttribute('aria-expanded', String(open));
@@ -662,16 +663,24 @@ function taiwanToday() {
 function unfinished(book) {
   return ['尚未讀完','待閱讀','閱讀中'].includes(book.reading);
 }
+let continueUnknownDate = false;
 function setCompletion(pending,date) {
+  const unknown = !pending && (!date || date.length === 4);
   $('unfinished').checked = pending;
-  $('finishedField').hidden = $('finishedDate').disabled = pending;
-  $('finishedDate').value = pending ? '' : date;
-  $('finishedDate').required = !pending && Boolean(date);
+  $('unknownDateField').hidden = $('unknownDate').disabled = pending;
+  $('unknownDate').checked = unknown;
+  $('finishedField').hidden = $('finishedDate').disabled = pending || unknown;
+  $('finishedDate').value = pending || unknown ? '' : date;
+  $('finishedDate').required = !pending && !unknown;
+  $('finishedYearField').hidden = $('finishedYear').disabled = !unknown;
+  $('finishedYear').value = unknown ? date : '';
 }
 $('unfinished').onchange = () => setCompletion($('unfinished').checked,taiwanToday());
+$('unknownDate').onchange = () => setCompletion(false,$('unknownDate').checked ? '' : taiwanToday());
 function fill(book) {
   editorRun++;
-  setCompletion(Boolean(editingId && unfinished(book)),editingId ? book.finishedDate || '' : taiwanToday());
+  const completion = editingId ? book.finishedDate || '' : continueUnknownDate ? '' : taiwanToday();
+  setCompletion(Boolean(editingId && unfinished(book)),completion);
   activeIsbn = book.isbn || '';
   $('bookIsbn').value = activeIsbn;
   $('optionalIsbn').hidden = mode === 'isbn' && !editingId;
@@ -840,7 +849,12 @@ $('editor').addEventListener('submit', async e => {
   }
   const pending = $('unfinished').checked;
   book.reading = pending ? '尚未讀完' : '已讀完';
-  book.finishedDate = pending ? '' : $('finishedDate').value;
+  const unknown = !pending && $('unknownDate').checked;
+  book.finishedDate = pending ? '' : unknown ? $('finishedYear').value : $('finishedDate').value;
+  if (unknown && book.finishedDate && (!/^[0-9]{4}$/.test(book.finishedDate) || book.finishedDate === '0000')) {
+    $('saveError').textContent = '讀完年份請填四位數西元年份，也可以留空。';
+    return;
+  }
   if (original?.reading && pending === unfinished(original) && !book.finishedDate) book.reading = original.reading;
   for (const {reader,key} of classifications) {
     book[key] = book.readers.includes(reader)
@@ -867,6 +881,7 @@ $('editor').addEventListener('submit', async e => {
     }
     render();
     if (run !== editorRun) return;
+    continueUnknownDate = keepGoing && unknown;
     $('candidates').replaceChildren();
     $('query').value = '';
     if (!keepGoing || $('journalView').hidden) {
@@ -1070,16 +1085,17 @@ function renderAnnual() {
     $('annualCount').textContent = '請輸入年份';
     return;
   }
-  const prefix = year.padStart(4,'0') + '-';
+  const prefix = year.padStart(4,'0');
   const books = records.filter(book => matchesReader(book) && book.reading === '已讀完' &&
-    book.finishedDate?.startsWith(prefix)).sort((a,b) => b.finishedDate.localeCompare(a.finishedDate));
+    (book.finishedDate === prefix || book.finishedDate?.startsWith(prefix + '-')))
+    .sort((a,b) => b.finishedDate.localeCompare(a.finishedDate));
   $('annualCount').textContent = year + ' 年讀完 ' + books.length + ' 冊 · 書單';
   books.forEach((book,index) => {
     const item = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
     button.value = book.id;
-    button.textContent = book.finishedDate.slice(5) + '　' + book.title;
+    button.textContent = (book.finishedDate.slice(5) || '月日不詳') + '　' + book.title;
     button.onclick = () => openBook(book.id,{listId:'annualList',id:book.id,index,top:button.getBoundingClientRect().top});
     item.append(button);
     list.append(item);

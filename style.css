@@ -165,7 +165,8 @@ button:disabled{cursor:wait;opacity:.55}
 .shelf-heading h2{font-size:30px;margin:6px 0}
 .completion,.annual{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:16px 0}
 .completion label,.annual label{margin:0;min-width:0}
-#finishedField{flex:1 1 165px}
+.completion-options{display:flex;gap:16px;flex-wrap:wrap}
+#finishedField,#finishedYearField{flex:1 1 165px}
 #finishedDate{min-width:0;min-height:46px}
 .annual{align-items:flex-start;border-block:1px solid var(--rule);padding:14px 0}
 #readingYear{width:100px}
@@ -322,7 +323,7 @@ body:has(#bookDialog[open]){overflow:hidden}
 #bookDialog label:has(>#date){grid-area:date}
 #bookDialog .grid{grid-area:price;gap:6px}
 #bookDialog .completion{grid-area:completion;flex-wrap:nowrap;align-items:end;justify-content:space-between}
-#bookDialog #finishedField{flex:0 1 calc(50% - 7px)}
+#bookDialog :is(#finishedField,#finishedYearField){flex:0 1 calc(50% - 7px)}
 #bookDialog .checkbox-field{min-height:36px;gap:6px;font-size:15px;color:var(--ink)}
 #bookDialog label:has(>#library){grid-area:library}
 #bookDialog label:has(>#ebook){grid-area:ebook}
@@ -347,13 +348,20 @@ body:has(#bookDialog[open]){overflow:hidden}
   #bookDialog{padding:8px 12px}
   #bookDialog #editor{gap:5px 8px}
   #bookDialog .dialog-heading{padding:0;margin-bottom:5px}
-  #bookDialog #finishedField{flex-basis:calc(50% - 4px)}
+  #bookDialog :is(#finishedField,#finishedYearField){flex-basis:calc(50% - 4px)}
   #bookDialog .grid{gap:3px}
   #bookDialog :is(input:not([type=checkbox]),select,textarea){padding-inline:4px}
   #bookDialog .grid label:last-child{flex:0 0 68px}
   #bookDialog #editor .reader-options{gap:5px}
   #bookDialog #notes{height:clamp(48px,100dvh - 640px,120px)}
   #coverSummary img{height:96px}
+}
+@media(max-width:500px){
+  #bookDialog .completion{align-items:center;gap:8px}
+  #bookDialog .completion-options{flex-direction:column;gap:0}
+  #bookDialog .completion-options label{min-height:31px}
+  #bookDialog :is(#finishedField,#finishedYearField){flex-basis:56%}
+  #entryPanel .completion{gap:4px 12px}
 }
 @media(max-height:690px){
   #bookDialog #editor{row-gap:3px}

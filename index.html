@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-13"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf4e9"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261219-14"></head>
 <body>
 <header>
 <nav aria-label="主要導覽">
@@ -106,8 +106,12 @@
 <details id="coverPicker"><summary id="coverSummary" aria-label="更換書籍封面"><span>封面</span></summary></details>
 <label class="title-field">書名<input id="title" required></label>
 <div class="completion">
+<div class="completion-options">
 <label class="checkbox-field"><input id="unfinished" type="checkbox">尚未讀完</label>
+<label class="checkbox-field" id="unknownDateField"><input id="unknownDate" type="checkbox">日期不詳</label>
+</div>
 <label id="finishedField">讀完日期<input id="finishedDate" type="date" min="0001-01-01" max="9999-12-31"></label>
+<label id="finishedYearField" hidden>讀完年份（選填）<input id="finishedYear" inputmode="numeric" maxlength="4" pattern="(?!0000)[0-9]{4}" placeholder="可留空" title="請填四位數西元年份或留空" disabled></label>
 </div>
 <label id="optionalIsbn">ISBN（選填）<input id="bookIsbn" maxlength="24" autocomplete="off"></label>
 <label>作者<input id="authors"></label>
@@ -210,5 +214,5 @@
 <dialog id="bookDialog" aria-labelledby="bookHeading">
 <div class="dialog-heading"><h2 id="bookHeading">書籍資料</h2><button id="closeBook" type="button" aria-label="關閉書籍資料" autofocus>×</button></div>
 </dialog>
-<script src="/app.js?v=20261219-13"></script>
+<script src="/app.js?v=20261219-14"></script>
 </body></html>

@@ -164,6 +164,20 @@ test('real Workers runtime and D1 preserve auth, CRUD, migration, covers and bac
   await request('/api/records/import','POST',{records:[copy]});
   const result = await (await request('/api/records')).json();
   assert.deepEqual(result.records.find(b => b.id === copy.id),copy);
+  for (const invalid of ['0000','202','2024-12','2024-02-30']) {
+    assert.throws(() => validateRecord({...record,finishedDate:invalid}));
+  }
+  const edit = await (await request('/api/records/restored','PUT',{...copy,finishedDate:'2021'})).json();
+  assert.equal(edit.record.finishedDate,'2021');
+  const snapshot = await (await request('/api/backup')).json();
+  const yearOnly = snapshot.records.find(b => b.id === copy.id);
+  assert.equal(yearOnly.finishedDate,'2021');
+  await request('/api/records/import','POST',{records:[{...yearOnly,id:'year-copy'}]});
+  const reloaded = await (await request('/api/records')).json();
+  assert.equal(reloaded.records.find(b => b.id === 'year-copy').finishedDate,'2021');
+  const cleared = await (await request('/api/records/restored','PUT',{...yearOnly,finishedDate:''})).json();
+  assert.equal(cleared.record.reading,'已讀完');
+  assert.equal(cleared.record.finishedDate,undefined);
   assert.equal((await request('/api/records','POST',{title:' '})).status,400);
   assert.equal((await request('/api/records','POST',{title:'書',origin:'自購',paid:'-5'})).status,400);
 });
