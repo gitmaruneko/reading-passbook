@@ -146,6 +146,20 @@ function showScanner() {
   $('saveError').textContent = '';
   status('');
 }
+let editPosition = null;
+function restoreBookPosition({listId,id,index,top}) {
+  // Saving rebuilds both lists. Find the new row by ID, even if its index changed.
+  const rows = $(listId).children;
+  const row = Array.from(rows).find(item => item.children[0]?.value === id)
+    || rows[Math.min(index,rows.length-1)];
+  const button = row?.children[0];
+  if (!button) {
+    $(listId === 'shelfList' ? 'filterMe' : 'addBook').focus();
+    return;
+  }
+  button.focus({preventScroll:true});
+  window.scrollBy(0,button.getBoundingClientRect().top - top);
+}
 function setEntryOpen(open) {
   $('entryPanel').hidden = !open;
   $('journalIntro').hidden = $('journalLedger').hidden = $('recentBooks').hidden = open;
@@ -158,12 +172,19 @@ function setEntryOpen(open) {
     $('isbn').value = $('query').value = '';
     $('candidates').replaceChildren();
   }
-  window.scrollTo?.(0,0);
+  if (open || !editPosition) window.scrollTo?.(0,0);
+}
+function finishEntry(message = '') {
+  const position = editPosition;
+  setEntryOpen(false);
+  editPosition = null;
+  if (position?.listId === 'shelfList') showShelf();
+  collectionStatus(message);
+  if (position) restoreBookPosition(position);
+  else $('addBook').focus({preventScroll:true});
 }
 function closeEntry() {
-  if (saving) return;
-  setEntryOpen(false);
-  $('addBook').focus({preventScroll:true});
+  if (!saving) finishEntry();
 }
 $('closeEntry').onclick = closeEntry;
 $('addBook').onclick = () => {
@@ -177,6 +198,8 @@ $('changeIsbn').onclick = () => {
   beginEntry(mode);
 };
 $('home').onclick = () => {
+  if (saving) return;
+  editPosition = null;
   showJournal();
   if (!$('entryPanel').hidden) closeEntry();
 };
@@ -204,6 +227,7 @@ function connectionStatus(message) {
   $('connectionStatus').hidden = !message;
 }
 function clearLibrary() {
+  editPosition = null;
   stopPhoto();
   if ($('cropDialog').open) $('cropDialog').close();
   sessionVersion++;
@@ -811,9 +835,7 @@ $('editor').addEventListener('submit', async e => {
     $('candidates').replaceChildren();
     $('query').value = '';
     if (!keepGoing || $('journalView').hidden) {
-      setEntryOpen(false);
-      status('已儲存至資料庫。');
-      $('addBook').focus({preventScroll:true});
+      finishEntry('已儲存至資料庫。');
     } else if (mode !== 'isbn') {
       beginEntry(mode);
       status('已儲存，請繼續新增。');
@@ -859,7 +881,12 @@ function bookRow(book, journal = false) {
       button.append(origin);
       button.setAttribute('aria-label', `查看 ${title.textContent} 詳細資料，來源 ${origin.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
     }
-    button.onclick = () => openBook(book.id);
+    button.value = book.id;
+    button.onclick = () => openBook(book.id,{
+      listId:journal ? 'list' : 'shelfList', id:book.id,
+      index:Array.prototype.indexOf.call(row.parentNode.children,row),
+      top:button.getBoundingClientRect().top,
+    });
     row.append(button); return row;
 }
 function render() {
@@ -1023,9 +1050,12 @@ $('openBookshelf').onclick = () => {
   if (!$('entryPanel').hidden && $('editor').hidden) setEntryOpen(false);
   else stopCamera();
   renderShelf(); $('shelfStatus').textContent = '';
+  showShelf();
+};
+function showShelf() {
   $('journalView').hidden = true; $('bookshelfView').hidden = false;
   $('openBookshelf').setAttribute('aria-expanded','true');
-};
+}
 for (const [id,reader] of Object.entries(readerButtons)) {
   $(id).onclick = () => {
     const {readers} = shelfFilters;
@@ -1057,7 +1087,7 @@ function thumbnail(book) {
   }
   return holder;
 }
-function openBook(id) {
+function openBook(id,position = null) {
   const book = records.find(item => item.id === id);
   if (!book) return;
   $('bookDetailTitle').textContent = book.title || '未命名書籍';
@@ -1076,6 +1106,7 @@ function openBook(id) {
   });
   $('editBook').onclick = () => {
     if (!databaseConnected) { status('請先連接資料庫再編輯。'); return; }
+    editPosition = position;
     $('bookDialog').close(); stopCamera(); showJournal(); $('scanConfirm').hidden = true;
     editingId = book.id; editingRevision = book.revision; fill(book); $('source').textContent = book.isbn ? '編輯 ISBN ' + book.isbn : '編輯手動書目';
     setEntryOpen(true);
@@ -1094,9 +1125,13 @@ function openBook(id) {
     finally { $('deleteBook').disabled = false; }
   };
   $('detailStatus').textContent = '';
+  $('closeBook').onclick = () => {
+    $('bookDialog').close();
+    if (position) restoreBookPosition(position);
+  };
   $('bookDialog').showModal();
 }
-$('closeBook').onclick = () => $('bookDialog').close();
+
 $('backup').onclick = async () => {
   try {
     const response = await api('/api/backup', {}, true);

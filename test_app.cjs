@@ -41,7 +41,8 @@ function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], 
       reset() {},
       remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(item => item !== this); },
       showModal() { this.open = true; }, close() { this.open = false; }, scrollIntoView() {},
-      play: async () => {}, focus() {}};
+      play: async () => {}, focus() { document.activeElement = this; },
+      getBoundingClientRect() { return {top:this.top ?? 0}; }};
   }
   const document = {
     getElementById(id) {
@@ -60,7 +61,7 @@ function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], 
     navigator: {mediaDevices: {getUserMedia: getUserMedia || (async () => {
       counts.mediaCalls++; if (error) throw error; return stream;
     })}},
-    window: {addEventListener() {},google:googleScriptMissing ? undefined : {accounts:{id:{
+    window: {addEventListener() {},scrollBy(x,y) { this.deltaY = y; },google:googleScriptMissing ? undefined : {accounts:{id:{
       initialize(options) { context.googleOptions = options; },
       renderButton() {}, disableAutoSelect() {},
     }}}},
@@ -617,6 +618,26 @@ test('editing from bookshelf saves category and both readers and updates the fil
   assert.equal(ui.storedRecords()[0].adultCategory,'自然');
   assert.deepEqual(Array.from(ui.storedRecords()[0].readers),['我','孩子']);
   assert.match(contentText(ui.get('shelfList')),/沒有符合條件/);
+});
+
+test('closing or saving edits restores the clicked book in its original list',async () => {
+  for (const listId of ['list','shelfList']) {
+    const ui = setup({initialRemoteRecords:[exampleBook,{...exampleBook,id:'second'}]});
+    await ui.ready;
+    if (listId === 'shelfList') ui.get('openBookshelf').onclick();
+    const row = () => ui.get(listId).children[1].children[0];
+    for (const action of ['closeBook','closeEntry','save']) {
+      row().top = 215;
+      row().onclick();
+      if (action !== 'closeBook') ui.get('editBook').onclick();
+      row().top = 590;
+      if (action === 'save') await ui.get('editor').listeners.submit({preventDefault(){}});
+      else ui.get(action).onclick();
+      assert.equal(ui.get('journalView').hidden,listId === 'shelfList');
+      assert.equal(ui.context.document.activeElement,row());
+      assert.equal(ui.context.window.deltaY,action === 'save' ? -215 : 375);
+    }
+  }
 });
 
 test('bookshelf requires login before opening', async () => {
