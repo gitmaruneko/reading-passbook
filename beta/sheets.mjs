@@ -1,0 +1,200 @@
+const drive = 'https://www.googleapis.com/drive/v3/files';
+const sheets = 'https://sheets.googleapis.com/v4/spreadsheets/';
+const mimeType = 'application/vnd.google-apps.spreadsheet';
+const marker = 'readingPassbookBeta';
+const columns = 'id revision action title isbn authors publisher date price currency reading finishedDate readers adultCategory childCategory adultCategoryAt childCategoryAt origin format platform pen notes cover source source_url'.split(' ');
+const range = 'A:Y';
+const invalid = '試算表格式或版本不完整，請檢查標題列與資料或還原版本。';
+const conflict = '這本書已變更，請重新載入書單後再編輯。';
+const missing = '找不到閱讀存摺，請確認 Google 帳號、檔案權限及垃圾桶。';
+function fail(message, disconnect = false) {
+  throw Object.assign(new Error(message),{disconnect});
+}
+
+export function onlineCover(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
+  } catch {}
+  return '';
+}
+
+function encode(book) {
+  return columns.map(key => {
+    if (key === 'readers') return (book.readers || []).join('、');
+    if (key === 'cover') return onlineCover(book.cover);
+    return String(book[key] ?? '');
+  });
+}
+
+function decode(values) {
+  if (JSON.stringify(values?.[0]) !== JSON.stringify(columns)) fail('試算表標題列缺少欄位或順序不符，請檢查第一張工作表的 A1:Y1。');
+  const histories = new Map();
+  for (const row of values.slice(1)) {
+    if (!row.length) continue;
+    const book = Object.fromEntries(columns.map((key,i) => [key,String(row[i] ?? '')]));
+    book.revision = Number(book.revision);
+    if (!book.id || !Number.isSafeInteger(book.revision) || book.revision < 1 ||
+        !['save','delete'].includes(book.action) || (book.action === 'save' && !book.title)) fail(invalid);
+    book.readers = book.readers ? book.readers.split('、') : [];
+    book.pen = book.pen === 'true';
+    book.library = book.origin === '圖書館';
+    book.cover = onlineCover(book.cover);
+    if (!histories.has(book.id)) histories.set(book.id,new Map());
+    const versions = histories.get(book.id);
+    const prior = versions.get(book.revision);
+    if (prior && JSON.stringify(prior) !== JSON.stringify(book)) {
+      fail('偵測到同冊同版的衝突，已停止寫入。請在試算表核對兩列並保留正確版本。');
+    }
+    versions.set(book.revision,book);
+  }
+  const latest = new Map();
+  for (const [id,versions] of histories) {
+    const book = versions.get(versions.size);
+    if (!book) fail('試算表缺少部分書籍版本，請檢查 revision 欄或還原版本。');
+    latest.set(id,book);
+  }
+  return latest;
+}
+
+export function createStore(token,expiresIn,fetcher = fetch) {
+  const deadline = Date.now() + Number(expiresIn)*1000;
+  let fileId = '', busy = false;
+  const controller = new AbortController();
+  function close() {
+    token = '';
+    controller.abort();
+  }
+  async function request(url,method = 'GET',body) {
+    if (!token || !(Date.now() < deadline)) fail('Google 授權已到期，請重新連接。',true);
+    let response,data;
+    try {
+      response = await fetcher(url,{
+        method,redirect:'error',credentials:'omit',cache:'no-store',signal:controller.signal,
+        headers:{Authorization:'Bearer '+token,...(body ? {'Content-Type':'application/json'} : {})},
+        body:JSON.stringify(body)
+      });
+      data = await response.json().catch(() => null);
+    } catch { fail('Google 連線中斷，請重新載入確認寫入結果。'); }
+    if (!token) fail('已登出。');
+    if (response.ok && data) return data;
+    const api = url.startsWith(drive) ? 'Google Drive API' : 'Google Sheets API';
+    const reason = data?.error?.errors?.[0]?.reason;
+    // Map known error codes only. Never display Google response bodies or request headers.
+    const details = data?.error?.details;
+    const has = code => Array.isArray(details) && details.some(item => item?.reason === code);
+    if (response.status === 401) fail(api+'（401）授權已失效或撤銷，請重新連接。',true);
+    if (reason === 'accessNotConfigured' || has('SERVICE_DISABLED')) {
+      fail(api+' 尚未啟用或設定尚未生效。請開發者在 公開版用戶端所屬的 Google Cloud 專案啟用此 API，稍後再試。');
+    }
+    if (reason === 'storageQuotaExceeded' || response.status === 507) fail('Google Drive 空間不足，請釋放空間後重試。');
+    if (response.status === 404) fail(missing,true);
+    if (response.status === 429 || /rateLimit|userRateLimit/i.test(reason)) fail('Google 使用次數已達上限，請稍後重試。');
+    if (response.status === 403) {
+      if (reason === 'insufficientPermissions' || has('ACCESS_TOKEN_SCOPE_INSUFFICIENT')) {
+        fail(api+'（403）缺少檔案存取授權。請重新連接並允許存取 App 建立的檔案（drive.file）。',true);
+      }
+      if (reason === 'domainPolicy') fail(api+'（403）遭組織政策限制，請聯絡 Google Workspace 管理員。',true);
+      if (reason === 'insufficientFilePermissions') fail(api+'（403）無權操作這份試算表，請確認帳號及檔案權限。',true);
+      fail(api+'（403）拒絕存取。請確認 公開版專案已啟用此 API，並檢查帳號及檔案權限。',true);
+    }
+    fail('無法存取 Google 試算表，請檢查服務設定或稍後重試。');
+  }
+  async function find() {
+    const params = new URLSearchParams({
+      q:"'me' in owners and appProperties has { key='"+marker+"' and value='v1' }",
+      spaces:'drive',fields:'nextPageToken,incompleteSearch,files(id,trashed,mimeType)'
+    });
+    const files = [];
+    do {
+      const page = await request(drive+'?'+params);
+      if (page.incompleteSearch || !Array.isArray(page.files)) fail('Drive 搜尋不完整，請再試一次。');
+      files.push(...page.files);
+      if (!page.nextPageToken) break;
+      params.set('pageToken',page.nextPageToken);
+    } while (true);
+    const active = files.filter(file => !file.trashed);
+    if (active.length > 1) fail('找到多份閱讀存摺，請先在 Drive 核對並只保留一份。');
+    if (!active.length && files.length) fail(missing);
+    if (active.length && (active[0].mimeType !== mimeType || !active[0].id)) fail(invalid);
+    return active[0]?.id;
+  }
+  function values() {
+    if (!fileId) fail(missing);
+    return sheets+encodeURIComponent(fileId)+'/values/';
+  }
+  async function checkBlank() {
+    // A:Y alone cannot rule out other tabs, values outside the schema, or formulas returning "".
+    const fields = 'sheets(properties(sheetId,sheetType,title),data(rowData(values(userEnteredValue,note))))';
+    const {sheets:tabs} = await request(sheets+encodeURIComponent(fileId)+'?fields='+encodeURIComponent(fields));
+    const tab = tabs?.[0];
+    if (tabs?.length !== 1 || tab?.properties?.sheetType !== 'GRID' || !tab.properties.title ||
+        tab.data?.some(grid => grid.rowData?.length)) {
+      fail('書單範圍空白，但無法確認整份試算表為空。請檢查其他分頁、欄位或版本紀錄，未寫入任何資料。');
+    }
+    return tab.properties.sheetId;
+  }
+  async function read(confirmRepair) {
+    const data = await request(values()+range+'?valueRenderOption=UNFORMATTED_VALUE');
+    if (typeof confirmRepair === 'function' && data.range && (data.values === undefined || data.values?.length === 0)) {
+      const tabId = await checkBlank();
+      if (!confirmRepair('找到一份空白的「閱讀存摺」，上次可能未完成設定。是否在原檔補上標題列？若之前已存過書，請取消並先檢查 Google 試算表版本紀錄。')) {
+        fail('已取消補上標題列，原檔未變更。');
+      }
+      if (await find() !== fileId || await checkBlank() !== tabId) fail('試算表已變更，請重新連接。');
+      // Insert instead of replacing A1:Y1 if another device writes after the check.
+      await request(values()+range+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS','POST',{values:[columns]});
+      return read();
+    }
+    return decode(data.values);
+  }
+  async function open(confirmCreate) {
+    fileId = await find();
+    if (!fileId) {
+      if (!confirmCreate(missing+' 若是第一次使用，是否建立新的私人試算表？')) fail('已取消建立，未變更 Drive。');
+      fileId = await find();
+      if (!fileId) {
+        const file = await request(drive,'POST',{name:'閱讀存摺',mimeType,appProperties:{[marker]:'v1'}});
+        fileId = file.id;
+        await request(values()+'A1:Y1?valueInputOption=RAW','PUT',{values:[columns]});
+        if (await find() !== fileId) fail('Drive 尚未確認新檔案，請稍後重新連接。');
+      }
+    }
+    return load(confirmCreate);
+  }
+  async function load(confirmRepair) {
+    return [...(await read(confirmRepair)).values()].filter(book => book.action === 'save').reverse();
+  }
+  async function change(book,original,remove = false) {
+    const latest = (await read()).get(book.id);
+    const next = remove ? {id:book.id,action:'delete',pen:false} : {...book,pen:!!book.pen,action:'save'};
+    next.revision = (original?.revision || 0)+1;
+    const row = encode(next);
+    function matches(item) {
+      return item && encode(item).every((value,i) => value === row[i] ||
+        (!original && columns[i].endsWith('CategoryAt')));
+    }
+    if (matches(latest)) return latest;
+    if (original ? !latest || latest.id !== original.id || latest.revision !== book.revision ||
+        JSON.stringify(encode(latest)) !== JSON.stringify(encode(original)) : latest) fail(conflict);
+    if (remove && !original) fail(conflict);
+    // Never address an existing row by position. A racing writer leaves both versions visible.
+    await request(values()+range+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS','POST',{values:[row]});
+    const result = (await read()).get(book.id);
+    if (!matches(result)) fail(conflict);
+    return result;
+  }
+  async function exclusive(fn) {
+    if (!token) fail('Google 授權已到期，請重新連接。',true);
+    if (busy) fail('正在處理書單，請稍候。');
+    busy = true;
+    try {
+      return await (globalThis.navigator?.locks
+        ? navigator.locks.request('reading-passbook-beta',{signal:controller.signal},fn) : fn());
+    } finally { busy = false; }
+  }
+  return {close,open:confirm => exclusive(() => open(confirm)),load:() => exclusive(() => load()),
+    save:(book,original) => exclusive(() => change(book,original)),
+    remove:book => exclusive(() => change(book,book,true)),
+    get url() { return 'https://docs.google.com/spreadsheets/d/'+encodeURIComponent(fileId)+'/edit'; }};
+}

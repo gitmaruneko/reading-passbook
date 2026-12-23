@@ -1,4 +1,6 @@
 const $ = id => document.getElementById(id);
+const beta = window.passbookBeta;
+let draftId, editingSnapshot;
 const csvFields = ['title','authors','publisher','date','price','currency','reading','adultCategory','childCategory','notes'];
 const fields = csvFields.filter(key => !['reading','adultCategory','childCategory'].includes(key));
 const shelfFilters = {topic:null,readers:[]};
@@ -65,7 +67,7 @@ for (const {key,checkbox,rules} of classifications) {
 }
 const storageKey = 'reading-passbook-v1';
 let records = [], legacyRecords = [], sessionVersion = 0;
-try {
+if (!beta) try {
   const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
   if (Array.isArray(saved)) legacyRecords = saved;
 } catch {}
@@ -173,7 +175,8 @@ function restoreBookPosition({listId,id,index,top}) {
 function setEntryOpen(open) {
   if (!open) continueUnknownDate = false;
   $('entryPanel').hidden = !open;
-  $('journalIntro').hidden = $('journalLedger').hidden = $('recentBooks').hidden = open;
+  $('journalIntro').hidden = open;
+  $('journalLedger').hidden = $('recentBooks').hidden = open || Boolean(beta && !databaseConnected);
   $('addBook').setAttribute('aria-expanded', String(open));
   if (!open) {
     lookupRun++;
@@ -247,6 +250,18 @@ function connectionStatus(message) {
   $('connectionStatus').hidden = !message;
 }
 function clearLibrary() {
+  if (beta) {
+    preferences = {};
+    draftId = editingSnapshot = null;
+    activeSource = activeSourceUrl = initialPrice = '';
+    saving = false;
+    shelfFilters.readers = [];
+    shelfFilters.topic = null;
+    for (const key of filterIds) $(key).value = '';
+    for (const key of ['source','confirmedIsbn','duplicateIsbn','coverMessage','shelfStatus']) $(key).textContent = '';
+    $('scannedIsbn').value = '';
+    $('tools').open = false;
+  }
   editPosition = null;
   stopPhoto();
   if ($('cropDialog').open) $('cropDialog').close();
@@ -276,6 +291,7 @@ function clearLibrary() {
   render();
 }
 async function api(path, options = {}, raw = false) {
+  if (beta && !path.startsWith('/api/books?')) throw new Error('試用版不支援此操作。');
   const version = sessionVersion;
   const response = await fetch(path, {...options, credentials:'same-origin', headers:{
     'ngrok-skip-browser-warning':'1', ...(options.body ? {'Content-Type':'application/json'} : {}), ...options.headers,
@@ -296,9 +312,18 @@ async function api(path, options = {}, raw = false) {
   return raw ? response : response.json();
 }
 async function loadLibrary() {
+  if (beta && (!databaseConnected || saving)) return false;
   const version = sessionVersion;
   $('refreshRecords').disabled = true;
   try {
+    if (beta) {
+      const books = await beta.load();
+      if (version !== sessionVersion) return false;
+      records = books;
+      render();
+      connectionStatus('已重新載入書單。');
+      return true;
+    }
     let data = await api('/api/records');
     if (version !== sessionVersion) return false;
     if (!Array.isArray(data.records) || !data.database_id) throw new Error('資料庫回應不完整，請重新整理後再試。');
@@ -328,13 +353,14 @@ async function loadLibrary() {
     render();
     return true;
   } catch (error) {
+    if (version !== sessionVersion && beta) return false;
     if (!databaseConnected) $('connectionPanel').hidden = false;
     connectionStatus(error.status === 401 ? (authProvider === 'google' ? '請使用 Google 登入閱讀存摺' : '請輸入存取碼，連接資料庫') : error.message);
     if (authProvider === 'google' && error.status === 401) await startGoogleLogin();
     return false;
   } finally { $('refreshRecords').disabled = false; }
 }
-$('connectForm').addEventListener('submit', async event => {
+if (!beta) $('connectForm').addEventListener('submit', async event => {
   event.preventDefault(); $('connectButton').disabled = true;
   try {
     await api('/api/login', {method:'POST', body:JSON.stringify({code:$('accessCode').value.trim()})});
@@ -392,6 +418,18 @@ $('logout').onclick = async () => {
   } catch (error) { connectionStatus(error.message); }
 };
 async function initializeLibrary() {
+  if (beta) return beta.start({
+    clear:clearLibrary, status:connectionStatus, script:loadGoogleScript,
+    show(books) {
+      records = books;
+      databaseConnected = true;
+      $('logout').hidden = false;
+      $('connectionPanel').hidden = true;
+      connectionStatus('');
+      updateSaveButtons();
+      render();
+    }
+  });
   try {
     const config = await api('/api/auth/config');
     if (!['google','code'].includes(config.provider)) throw new Error('無法讀取登入設定，請重新整理後再試。');
@@ -439,8 +477,14 @@ $('backupFile').addEventListener('change', async () => {
   } catch (error) { collectionStatus('匯入未完成：' + error.message + '。原始備份未變更，可重試且不會重複新增。'); }
   finally { $('importBackup').disabled = false; $('backupFile').value = ''; }
 });
-function coverEndpoint(isbn) { return '/api/cover?isbn=' + encodeURIComponent(isbn); }
+function coverEndpoint(isbn) { return beta ? '' : '/api/cover?isbn=' + encodeURIComponent(isbn); }
 function setCoverImage(img, cover, isbn, onFailure = () => {}) {
+  if (beta) {
+    img.referrerPolicy = 'no-referrer';
+    img.onerror = () => { img.onerror = null; img.src = '/placeholder.svg'; };
+    img.src = beta.onlineCover(cover) || '/placeholder.svg';
+    return;
+  }
   // Avoid reusing responses stored under the old public cache policy.
   const endpoint = coverEndpoint(isbn);
   const fallback = endpoint + '&private=1';
@@ -452,6 +496,11 @@ function setCoverImage(img, cover, isbn, onFailure = () => {}) {
   img.src = retried ? fallback : cover;
 }
 function previewCover() {
+  if (beta) {
+    $('cover').hidden = false;
+    setCoverImage($('cover'),coverUrl,activeIsbn);
+    return;
+  }
   $('findCover').hidden = !activeIsbn;
   if (!coverUrl && !activeIsbn) {
     $('cover').hidden = true;
@@ -646,6 +695,7 @@ function applyOptions(options) {
 }
 function rememberOptions(options) {
   preferences = options;
+  if (beta) return;
   try { localStorage.setItem(preferenceKey,JSON.stringify(options)); } catch {}
 }
 $('ebook').onchange = updateOptions;
@@ -679,6 +729,10 @@ $('unfinished').onchange = () => setCompletion($('unfinished').checked,taiwanTod
 $('unknownDate').onchange = () => setCompletion(false,$('unknownDate').checked ? '' : taiwanToday());
 function fill(book) {
   editorRun++;
+  if (beta) {
+    draftId = editingId || crypto.randomUUID();
+    editingSnapshot = editingId ? book : null;
+  }
   const completion = editingId ? book.finishedDate || '' : continueUnknownDate ? '' : taiwanToday();
   setCompletion(Boolean(editingId && unfinished(book)),completion);
   activeIsbn = book.isbn || '';
@@ -830,7 +884,7 @@ $('editor').addEventListener('submit', async e => {
   const book = {isbn, cover, source: activeSource, source_url: activeSourceUrl};
   if (editingId) { book.id = editingId; book.revision = editingRevision; }
   fields.forEach(k => book[k] = $(k).value.trim());
-  const original = records.find(r => r.id === editingId);
+  const original = beta ? editingSnapshot : records.find(r => r.id === editingId);
   book.library = $('library').checked;
   book.origin = book.library ? '圖書館' : '自購';
   // Keep legacy ownership metadata when editing unrelated fields.
@@ -867,14 +921,16 @@ $('editor').addEventListener('submit', async e => {
   saving = true;
   $('saveError').textContent = '';
   updateSaveButtons();
+  const version = sessionVersion;
   try {
-    const version = sessionVersion;
-    const data = await api(editingId ? '/api/records/' + encodeURIComponent(editingId) : '/api/records', {
+    const data = beta ? {record:await beta.save({...book,id:draftId},original)}
+      : await api(editingId ? '/api/records/' + encodeURIComponent(editingId) : '/api/records', {
       method: editingId ? 'PUT' : 'POST', body:JSON.stringify(book),
     });
     if (version !== sessionVersion) return;
     if (id) records = records.map(r => r.id === id ? data.record : r);
     else {
+      if (beta) records = records.filter(r => r.id !== data.record.id);
       records.unshift(data.record);
       const {format,platform,pen,readers} = book;
       rememberOptions({format,platform,pen,readers});
@@ -900,12 +956,15 @@ $('editor').addEventListener('submit', async e => {
       }
     }
   } catch (error) {
-    const message = '尚未儲存：' + error.message;
+    if (beta && version !== sessionVersion) return;
+    const message = (beta ? '無法確認儲存結果：' : '尚未儲存：') + error.message;
     status(message);
     $('saveError').textContent = message;
   } finally {
-    saving = false;
-    updateSaveButtons();
+    if (!beta || version === sessionVersion) {
+      saving = false;
+      updateSaveButtons();
+    }
   }
 });
 function bookRow(book, journal = false) {
@@ -1180,7 +1239,7 @@ function priceLabel(book) {
 function thumbnail(book) {
   const holder = document.createElement('span'); holder.className = 'book-thumb'; holder.setAttribute('aria-hidden', 'true');
   const fallback = document.createElement('span'); fallback.className = 'cover-placeholder'; fallback.textContent = book.title || '閱讀存摺'; holder.append(fallback);
-  if (book.isbn || book.cover) {
+  if (beta || book.isbn || book.cover) {
     const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
     img.onload = () => { fallback.hidden = true; };
     setCoverImage(img, book.cover, book.isbn, () => img.remove()); holder.append(img);
@@ -1200,17 +1259,20 @@ function openBook(id,position = null) {
   $('coverPicker').append($('coverControls'));
   fill(book);
   $('deleteBook').onclick = async () => {
-    if (!databaseConnected) return;
-    if (!confirm('確定刪除這筆閱讀紀錄？')) return;
+    if (!databaseConnected || saving) return;
+    if (!confirm(beta ? '確定從書單刪除？試算表仍會保留歷史版本。' : '確定刪除這筆閱讀紀錄？')) return;
+    const version = sessionVersion;
     saving = true;
     updateSaveButtons();
     try {
-      await api('/api/records/' + encodeURIComponent(book.id), {method:'DELETE', body:JSON.stringify({revision:book.revision})});
+      if (beta) await beta.remove(book);
+      else await api('/api/records/' + encodeURIComponent(book.id), {method:'DELETE', body:JSON.stringify({revision:book.revision})});
+      if (version !== sessionVersion) return;
       records = records.filter(item => item.id !== book.id);
       render();
       finishEntry('已從資料庫刪除閱讀紀錄。');
-    } catch (error) { $('saveError').textContent = error.message; }
-    finally { saving = false; updateSaveButtons(); }
+    } catch (error) { if (version === sessionVersion) $('saveError').textContent = error.message; }
+    finally { if (version === sessionVersion) { saving = false; updateSaveButtons(); } }
   };
   $('bookDialog').showModal();
 }

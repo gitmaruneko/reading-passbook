@@ -3,6 +3,7 @@ data/
 work/
 node_modules/
 dist/
+dist-beta/
 .wrangler/
 .dev.vars
 .dev.vars.*

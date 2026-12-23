@@ -19,7 +19,7 @@ function toggleCategory(ui,key,name) {
   box.listeners.change();
 }
 
-function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], initialRemoteRecords = savedRecords, requireAccessCode = false, googleAuth = false, googleScriptMissing = false} = {}) {
+function setup({betaSetup, error, scannerMissing = false, getUserMedia, savedRecords = [], initialRemoteRecords = savedRecords, requireAccessCode = false, googleAuth = false, googleScriptMissing = false} = {}) {
   const elements = new Map();
   const counts = {trackStops: 0, scannerStops: 0, mediaCalls: 0, fetchCalls: 0};
   const stream = {getTracks: () => [{stop() { counts.trackStops++; }}]};
@@ -110,6 +110,10 @@ function setup({error, scannerMissing = false, getUserMedia, savedRecords = [], 
       }
     }},
   });
+  if (betaSetup) {
+    context.crypto = require('node:crypto');
+    context.window.passbookBeta = betaSetup(context.window,document);
+  }
   vm.runInContext(app, context);
   return {context, counts, stream, get: id => document.getElementById(id), ready:context.libraryReady,
     storedRecords: () => remote,
@@ -334,6 +338,66 @@ const exampleBook = {id: 'book-1', isbn: '9789862942086', title: '爸爸成為�
   authors: '長野英子', publisher: '玉山社', date: '2018-08', price: '350', currency: 'TWD',
   reading: '待閱讀', notes: '詳細筆記只在點開後顯示', cover: 'https://example.com/cover.jpg'};
 const contentText = element => element.textContent + element.children.map(contentText).join('');
+
+test('beta consent, scan/save retry, logout, late refresh and switch account',async () => {
+  const {createBeta} = await import('./beta/session.mjs');
+  const accounts = {A:[exampleBook],B:[]};
+  const attempts = [];
+  let options,finishRefresh,closed = false;
+  const ui = setup({savedRecords:[exampleBook],betaSetup(window,document) {
+    document.querySelector = () => ({content:'beta.apps.googleusercontent.com'});
+    window.google.accounts.oauth2 = {
+      initTokenClient(config) { options = config; return {requestAccessToken(){}}; },
+      hasGrantedAllScopes:() => true
+    };
+    return createBeta(window,document,account => ({
+      open:async () => [...accounts[account]],
+      save:async book => {
+        attempts.push(book.id);
+        if (attempts.length === 1) throw Error('中斷');
+        return {...book,revision:1};
+      },
+      load:() => new Promise(resolve => { finishRefresh = () => resolve(accounts[account]); }),
+      close() { closed = true; }
+    }));
+  }});
+  await ui.ready;
+  const get = ui.get;
+  const connect = async account => {
+    await get('retryGoogle').onclick();
+    assert.equal(options.scope,'https://www.googleapis.com/auth/drive.file');
+    assert.equal(options.include_granted_scopes,false);
+    await options.callback({access_token:account,expires_in:3600});
+  };
+  await get('retryGoogle').onclick();
+  options.error_callback({type:'popup_closed'});
+  assert.match(get('connectionStatus').textContent,/取消/);
+  await connect('A');
+  assert.match(contentText(get('list')),/爸爸/);
+  vm.runInContext("openBook('book-1')",ui.context);
+  assert.equal(get('cover').src,exampleBook.cover);
+  const pending = get('refreshRecords').onclick();
+  get('logout').onclick();
+  assert.equal(closed,true);
+  assert.equal(get('cover').src,undefined);
+  assert.equal(get('bookDialog').open,false);
+  await connect('B');
+  finishRefresh();
+  await pending;
+  assert.equal(get('count').textContent,0);
+  assert.doesNotMatch(contentText(get('list')),/爸爸/);
+  await get('addBook').onclick();
+  ui.scan('9789862342503');
+  await ui.scan('9789862342503');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get('title').value,'Test book');
+  const save = () => get('editor').listeners.submit({preventDefault(){},submitter:get('saveBook')});
+  await Promise.all([save(),save()]);
+  assert.equal(attempts.length,1);
+  await save();
+  assert.equal(attempts[0],attempts[1]);
+  assert.equal(get('count').textContent,1);
+});
 
 test('backfill keeps unknown dates within a batch and counts only the specified year',async () => {
   const ui = setup();
@@ -1149,6 +1213,29 @@ test('a library ebook retains both flags and only its loan subtotal includes its
   assert.equal(ui.storedRecords()[0].format,'電子書');
   assert.equal(ui.get('digitalTotal').textContent,'1 本 · NT$ 250');
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
+});
+
+test('Sheets and private libraries display identical reader, edition, category and currency totals',async () => {
+  const shared = {...exampleBook,readers:['我','孩子'],childCategory:'故事',origin:'自購'};
+  const books = [
+    shared,
+    {...shared,id:'older',price:'300',readers:['我']},
+    {...shared,id:'loan',origin:'圖書館',format:'電子書',price:'180'},
+    {...shared,id:'foreign',isbn:'',price:'10.50',currency:'USD',readers:['孩子']},
+  ];
+  const privateUI = setup({initialRemoteRecords:books});
+  const sheetsUI = setup({betaSetup:() => ({
+    start:ui => ui.show(books), onlineCover:value => value
+  })});
+  await Promise.all([privateUI.ready,sheetsUI.ready]);
+  assert.equal(sheetsUI.get('priceTotal').textContent,'NT$ 866');
+  for (const id of ['priceTotal','myPriceTotal','childPriceTotal','shelfMyPriceTotal','shelfChildPriceTotal',
+    'physicalTotal','digitalTotal','loanTotal']) {
+    assert.equal(sheetsUI.get(id).textContent,privateUI.get(id).textContent,id);
+  }
+  for (const ui of [privateUI,sheetsUI]) ui.get('filterChild').onclick();
+  assert.match(contentText(sheetsUI.get('categoryStats')), /故事 · 3 本NT\$ 866/);
+  assert.equal(contentText(sheetsUI.get('categoryStats')),contentText(privateUI.get('categoryStats')));
 });
 
 test('family totals use edition identity, combined filters retain matching history',async () => {

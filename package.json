@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "build": "node scripts/build-assets.mjs",
+    "beta:build": "node scripts/build-beta.mjs",
+    "beta:dev": "npm run beta:build && wrangler dev --config wrangler.beta.jsonc --port 8788",
+    "beta:deploy": "npm run beta:build && wrangler deploy --config wrangler.beta.jsonc",
     "cloud:login": "wrangler login",
     "cloud:whoami": "wrangler whoami",
     "cloud:dev": "npm run build && wrangler dev",

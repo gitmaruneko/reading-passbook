@@ -1,0 +1,60 @@
+.public-page {
+  --ink:#30271f;
+  --brick:#993d24;
+  --rule:#d4c4ad;
+  --serif:Georgia,"Songti TC","Noto Serif TC","PMingLiU",serif;
+  color:var(--ink);
+  background:radial-gradient(ellipse at top left,#fffaf1,transparent 75%),#faf4e9;
+  margin:0 auto;
+  width:min(90%,1060px);
+  font:17px/1.85 system-ui,"Microsoft JhengHei",sans-serif;
+}
+.public-page * {box-sizing:border-box}
+.public-page a,.public-links a,.public-notice a {color:var(--brick);text-underline-offset:.25em}
+.public-page a:hover,.public-links a:hover,.public-notice a:hover {text-decoration-thickness:2px}
+.public-page :focus-visible {outline:3px solid var(--brick);outline-offset:5px}
+.public-page header,.public-links {display:flex;align-items:center;flex-wrap:wrap;gap:6px 24px}
+.public-page header {padding:18px 0;border-bottom:1px solid var(--rule);justify-content:space-between}
+.public-page .brand {font:bold 26px var(--serif);letter-spacing:.08em;text-decoration:none;color:var(--ink)}
+.brand:before {content:"";display:inline-block;width:6px;height:24px;background:var(--brick);box-shadow:10px -3px #aa4e33;transform:skew(-9deg);margin:0 23px 0 4px;vertical-align:middle}
+.public-links {padding:22px 0 36px;border-top:1px solid var(--rule);font-size:15px}
+body:not(.public-page) .public-links {width:min(92%,1420px);margin:32px auto 0}
+.public-notice {margin:12px 0;font-size:15px}
+.public-links a {padding:6px 0}
+.public-page h1,.public-page h2 {font-family:var(--serif);line-height:1.35;letter-spacing:.04em;text-wrap:balance}
+.public-page h1 {font-size:clamp(36px,5vw,60px);margin:0}
+.public-page h2 {font-size:23px;margin:0}
+.welcome {display:grid;grid-template-columns:1.1fr 1fr;gap:7%;align-items:center;padding:64px 0 74px}
+.welcome p {max-width:26em}
+.public-page .start {display:inline-flex;align-items:center;gap:28px;margin-top:10px;padding:10px 22px;border-radius:6px;color:white;background:var(--brick);text-decoration:none;font-weight:600}
+.public-page .start:hover {background:#79301d}
+.sample {position:relative;padding:38px 6% 0 0}
+.sample .sprig {position:absolute;width:62%;top:0;right:0;z-index:1;transform:rotate(8deg)}
+.paper {background:#fffdf6;border:1px solid #d9c9b3;padding:28px 8% 18px;transform:rotate(-3deg);box-shadow:4px 6px #e7d9c5,6px 8px #cabba5,10px 18px 32px #6043231a}
+.paper .sample-title {font:700 23px var(--serif);margin:0 0 22px}
+.paper small {display:block;color:var(--brick);font:14px system-ui;margin-top:8px;letter-spacing:.2em}
+.paper dl,.paper dd {margin:0}
+.paper dl div {display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--rule)}
+.paper dt {font-weight:bold}
+.paper dd,.public-page .date {color:#6b5947;font-size:15px}
+.guide {display:grid;grid-template-columns:repeat(3,1fr);gap:4%;padding:38px 0;border-block:1px solid var(--rule)}
+.guide h2 {font-size:20px;color:var(--brick)}
+.guide p {margin:12px 0 0;font-size:16px}
+.permissions {max-width:42em;padding:42px 0}
+.public-page article {max-width:43em;margin:52px auto 72px;overflow-wrap:anywhere}
+.public-page article h1 {font-size:clamp(32px,5vw,50px)}
+.public-page article h2 {margin-top:1.65em;color:var(--brick)}
+.public-page article ul {padding-left:1.3em}
+.public-page li {margin-bottom:.85em}
+@media(max-width:760px) {
+  .public-page {font-size:16px}
+  .welcome,.guide {grid-template-columns:1fr;gap:28px;padding:32px 0}
+  .sample {width:min(98%,430px);margin:auto;padding-top:24px}
+  .sample .sprig {width:53%}
+  .paper {transform:rotate(-1.5deg);padding:20px 6% 10px}
+  .paper .sample-title {font-size:20px}
+  .paper dd {font-size:14px}
+  .public-page article {margin-top:30px}
+  .public-page .brand {font-size:22px}
+  .public-links {gap:4px 16px}
+}

@@ -2,6 +2,77 @@
 
 支援 ISBN 掃碼槍、手動輸入與手機相機的閱讀紀錄網頁 APP。
 
+## Google 試算表公開版（使用 Google 帳號自行加入）
+
+公開版使用 `wrangler.beta.jsonc`、`dist-beta/` 和 `beta:deploy`，資料由使用者的 Google 試算表儲存。私人版使用 `wrangler.jsonc`、`dist/` 和 `cloud:deploy`，資料存放在 Cloudflare D1。
+
+### Google Cloud 與網址
+
+1. 建立獨立的 Google Cloud 專案，啟用 **Google Drive API** 和 **Google Sheets API**。保留這個專案，換專案可能看不到原先 App 建立的檔案及私有標記。
+2. 在 Google Auth Platform 的 Branding 填寫 App 名稱「閱讀存摺」、支援信箱與開發者聯絡方式。Audience 選 External。公開加入時依下方「開放自行加入」設定 In production，無須逐一加入 Test users。若目前仍為 Testing，只能由測試名單中的帳號授權。
+3. 在 Data Access 只加入 [drive.file](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)（`https://www.googleapis.com/auth/drive.file`）。App 使用 [Google Identity Services 短效權杖](https://developers.google.com/identity/oauth2/web/guides/use-token-model)。使用者點按連接後選帳號授權，沒有另建網站登入工作階段，也不要求 openid、email、整個 Drive 或所有試算表。Google 登入的 ID token 不能用來讀寫檔案。
+4. 在 Clients 新建 **Web application** OAuth 用戶端。依 [Google 網站來源設定](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid) 加入 `http://localhost`、`http://localhost:8788` 與 `https://reading-passbook-public.<你的 workers.dev 子網域>.workers.dev`，只填來源，不含路徑、查詢字串或結尾斜線。請用 Cloudflare 帳戶實際的子網域，部署後再核對。此流程用彈出視窗，無需架設回呼端點。不要加入私人版網址或複製私人版 OAuth、Cookie、密鑰、D1、路由或環境檔。
+
+### 本機與部署（PowerShell）
+
+只需要開發者設定公開的 Web Client ID。它在建置時寫入 `dist-beta/index.html`，變更後要重建。不要填 Client Secret、API Key 或存取權杖。朋友不需提供試算表 ID 或在 App 輸入 Google 密碼。
+
+```powershell
+npm.cmd ci
+$env:BETA_GOOGLE_CLIENT_ID = '換成獨立的 Web Client ID'
+npm.cmd test
+npm.cmd run beta:dev
+# 在 http://localhost:8788 測試，Ctrl+C 結束
+npm.cmd run beta:build
+npx.cmd wrangler deploy --dry-run --config wrangler.beta.jsonc
+```
+
+確認打包目錄是 `dist-beta`、只綁定 ASSETS，並在 Cloudflare 確認 `reading-passbook-public` 未被其他服務使用、沒有既有正式路由或密鑰。準備上線時才在同一個 PowerShell 視窗執行以下命令。
+
+```powershell
+npx.cmd wrangler login
+npx.cmd wrangler whoami
+npm.cmd run beta:deploy
+```
+
+只分享 reading-passbook-public 的 HTTPS 網址。手機相機請用 HTTPS。Testing 限制誰能授權，靜態頁面與書目查詢端點仍可被知道網址的人使用。請留意查詢額度。
+
+### 資料、隱私與併發限制
+
+- 瀏覽器直接呼叫 Google Drive 和 Sheets。權杖僅保留在記憶體，重新整理、登出或到期後須重新連接。登出只清除本頁連線與預覽，不登出 Google，也不撤銷既有同意。要撤銷請到 Google 帳戶的第三方連線管理。只將查詢的 ISBN 或書名送到 beta Worker 與書目來源，顯示線上封面會向圖片來源發出請求。無私人照片上傳、舊資料匯入、背景同步或 D1 儲存。
+- 首次連接請確認建立私人「閱讀存摺」。App 以擁有者與 Drive [appProperties](https://developers.google.com/workspace/drive/api/guides/properties) 的 `readingPassbookBeta=v1` 尋找，改檔名不影響。查無檔案也可能是權限或帳號改變，請先檢查 Drive 再決定是否新建。垃圾桶中尚有唯一檔案時請先還原。多份時請自行核對與備份，只保留一份有效檔案。建立檔案與寫入標題分兩步，若中斷留下空檔，重新連接後 App 會檢查是否只有一張空白工作表，經確認才在原檔補上標題列。若先前已存過書，請取消並先檢查版本紀錄。
+- 請透過 App 編輯。「資料管理 → 開啟我的試算表」可查看與匯出版本紀錄，需要目前書單可從 App 匯出 CSV。請保留第一張工作表和首列欄名，排序時整列一起移動且排除首列。不要單獨排序欄位、插入空白列、手改欄位或公式。每冊以 UUID 辨識，編輯以 [RAW 追加](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/append) 新版本，App 只顯示最高 revision。**刪除會追加 delete 標記，歷史書名和筆記仍在個人試算表。** 請勿公開分享。要清除整份紀錄，請本人在 Drive 刪除檔案並處理垃圾桶與已匯出的副本。
+- 儲存前重新讀取，比對開啟編輯時的版本及內容，寫後再讀回。重試同一表單沿用 ID，重新新增另一冊則取得新 ID。相同版本的相同內容只算一次。同頁防連點，支援 Web Locks 的瀏覽器亦會序列化同來源分頁操作。Sheets 沒有跨裝置的條件式讀寫交易，Drive 也沒有標記唯一性保證。請避免同時首次建立或同時編輯。同版內容分歧時會保留兩列並擋下讀寫，請先備份，核對同 ID、同 revision 的內容，整併並保留正確的一列後重新載入。斷線時請先重新載入確認。每次讀取全表，適合小規模試用。
+
+### 真實帳號驗收清單
+
+1. 用自己的帳號 A 取消授權、關閉彈窗，確認有提示。再次連接並確認建立，檢查 Drive 中只有一份且共用權限為「限制」。連續掃兩本，第一本連點儲存並繼續，確認每冊只有一筆。輸入以等號開頭的書名及 HTML 樣式筆記，確認儲存為文字。
+2. 登出、重新整理及換裝置授權 A，比對試算表網址、書單、封面、分類、書名與 ISBN 搜尋。測試尚未讀完、跨年讀完日期及年度統計。登出後檢查預覽與清單消失，改連自己的第二個帳號 B（公開後可用不在測試名單的帳號），確認另建私人檔案且互看不到資料。
+3. 排序試算表資料列後編輯、刪除指定冊，檢查另一冊不變。兩台裝置開啟同冊，先在其中一台儲存，另一台再儲存應提示衝突。重新載入確認前者仍在。
+4. 僅用測試資料，在 Google 帳戶撤銷授權後重新載入，將檔案移到垃圾桶再連接，分別驗證提示且無自動重建。還原後再試。若有額度已滿的測試帳號，另驗證空間不足。檢查瀏覽器儲存區、網址、主控台與 Worker 書目請求均無 Google 權杖，勿分享含授權標頭的截圖或網路紀錄。
+
+### 開放自行加入
+
+公開版建置後可在本機查看 [首頁](http://localhost:8788/)、[隱私權政策](http://localhost:8788/privacy/)、[服務條款](http://localhost:8788/terms/) 及 [App](http://localhost:8788/app/)。前三頁不需登入或載入 Google 授權工具。原有掃書介面位於 `/app/`。部署前核對支援信箱、政策內容、更新日期與 Cloudflare 實際日誌保存設定。
+
+正式發布前先選定可在 Google Search Console 驗證擁有權的公開網域。不要假設共用的 `workers.dev` 網域能通過驗證，必要時在公開版 Worker 使用自己的獨立子網域。下表以示例網址說明，請將主機名稱換成實際公開網址，勿填 localhost、示例或私人站網址。
+
+| Google Auth Platform 欄位 | 公開版填法示例 |
+| --- | --- |
+| Branding → 應用程式首頁 | `https://books.example.com/` |
+| Branding → 應用程式隱私權政策連結 | `https://books.example.com/privacy/` |
+| Branding → 應用程式服務條款連結 | `https://books.example.com/terms/` |
+| Branding → 授權網域 | `example.com`（已驗證的可註冊主網域） |
+| Clients → 已授權的 JavaScript 來源 | `https://books.example.com`（不含斜線或路徑） |
+
+請從無痕視窗檢查公開連結與導覽，在 [Branding](https://console.cloud.google.com/auth/branding) 填妥以上資料，依 [Google 品牌規定](https://support.google.com/cloud/answer/15549049) 完成網域及品牌驗證。若 Google 提供驗證步驟，請依控制台指示處理。
+
+重新核對 [OAuth 發布狀態與測試限制](https://support.google.com/cloud/answer/15549945?hl=en)、品牌與網域驗證、所用範圍的最新審查要求及 Google API 使用者資料政策。準備公開首頁、隱私權政策、支援與刪除說明，揭露書目與圖片來源、查詢日誌及保存期限、版本保留、撤銷與刪除方式。完成必要審查並檢查查詢限流及配額。在公開版專案的 Google Auth Platform → Audience 確認 External，選 Publish app 並確認狀態為 In production。這項設定影響該專案全部用戶端，請先核對專案。發布 OAuth 和部署 Worker 是兩個獨立步驟。沿用同一個 Google Cloud 專案、用戶端及 Drive 標記，保留原書單。使用者自行授權，不需另外註冊網站帳號。
+
+---
+
+以下為原有私人版說明。
+
 ## 專案簡介
 
 個人使用的閱讀紀錄工具：掃描書背 ISBN 後自動查詢書目與封面，記錄閱讀狀態、筆記與價格，並在手機與電腦之間同步。
