@@ -339,9 +339,9 @@ body:has(#bookDialog[open]){overflow:hidden}
 #bookDialog .save-actions button{padding:9px}
 #bookDialog #deleteBook{flex:0 1 30%;color:var(--brick);background:transparent;border:1px solid var(--rule)}
 #bookDialog #coverPicker{grid-area:cover;align-self:stretch}
-#coverSummary{height:100%;justify-content:center;border-radius:6px;background:#f4ebda;color:var(--brick);font-size:13px}
-#coverSummary:after,#coverSummary:has(img:not([hidden])) span{display:none}
-#coverSummary img{width:100%;height:108px;object-fit:contain}
+#coverSummary{height:100%;flex-direction:column;justify-content:center;gap:3px;border-radius:6px;background:#f4ebda;color:var(--brick);font-size:clamp(10px,2.7vw,13px);text-align:center}
+#coverSummary:after{display:none}
+#coverSummary img{order:-1;width:100%;height:88px;object-fit:contain}
 #bookDialog #coverControls{position:absolute;z-index:1;left:12px;right:12px;margin:4px auto;max-width:480px;box-shadow:0 6px 24px #392c2033}
 #bookDialog #coverControls button{padding:6px 2px;font-size:14px}
 @media(max-width:600px),(max-height:760px){
@@ -354,7 +354,7 @@ body:has(#bookDialog[open]){overflow:hidden}
   #bookDialog .grid label:last-child{flex:0 0 68px}
   #bookDialog #editor .reader-options{gap:5px}
   #bookDialog #notes{height:clamp(48px,100dvh - 640px,120px)}
-  #coverSummary img{height:96px}
+  #coverSummary img{height:76px}
 }
 @media(max-width:500px){
   #bookDialog .completion{align-items:center;gap:8px}

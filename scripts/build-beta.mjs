@@ -43,7 +43,6 @@ await writeFile(new URL('app/index.html',out),html
   .replace('</main>','</main>'+footer)
   .replace('<div id="googleLogin"', '<p class="public-notice">連接前請先閱讀<a href="/privacy/" target="_blank" rel="noopener">隱私權政策</a>與<a href="/terms/" target="_blank" rel="noopener">服務條款</a>。</p><div id="googleLogin"')
   .replace(/<form id="connectForm">.*?<\/form>/,'')
-  .replace('aria-label="更換書籍封面"','aria-label="書籍封面"')
   .replace('id="journalLedger"','id="journalLedger" hidden')
   .replace('id="recentBooks"','id="recentBooks" hidden')
   .replace('id="tools"','id="tools" hidden'));

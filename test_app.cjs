@@ -1215,6 +1215,31 @@ test('a library ebook retains both flags and only its loan subtotal includes its
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
 });
 
+test('Sheets book editor replaces the cover with a valid HTTPS image URL',async () => {
+  const {onlineCover} = await import('./beta/sheets.mjs');
+  const writes = [];
+  const ui = setup({betaSetup:() => ({
+    start: view => view.show([exampleBook]), onlineCover,
+    async save(book) { writes.push(book); return book; },
+  })});
+  await ui.ready;
+  ui.get('list').children[0].children[0].onclick();
+  const coverField = ui.get('onlineCoverUrl');
+  assert.equal(coverField.value, exampleBook.cover);
+  assert.equal(ui.get('photoCoverActions').hidden, true);
+
+  coverField.value = 'http://example.com/insecure.jpg';
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.match(ui.get('saveError').textContent, /HTTPS/);
+  assert.equal(writes.length, 0);
+
+  coverField.value = 'https://example.com/replacement.jpg';
+  coverField.onchange();
+  assert.equal(ui.get('cover').src, coverField.value);
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(writes[0].cover, 'https://example.com/replacement.jpg');
+});
+
 test('Sheets and private libraries display identical reader, edition, category and currency totals',async () => {
   const shared = {...exampleBook,readers:['我','孩子'],childCategory:'故事',origin:'自購'};
   const books = [

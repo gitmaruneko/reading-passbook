@@ -513,6 +513,17 @@ function previewCover() {
     $('cover').hidden = true; $('coverMessage').textContent = '目前來源沒有封面，可拍照或選取圖片補上。';
   });
 }
+if (beta) {
+  $('photoCoverActions').hidden = true;
+  $('onlineCoverField').hidden = false;
+  $('onlineCoverUrl').onchange = () => {
+    const value = $('onlineCoverUrl').value.trim();
+    if (!value || beta.onlineCover(value)) {
+      coverUrl = value;
+      previewCover();
+    }
+  };
+}
 $('findCover').onclick = () => { coverUrl = coverEndpoint(activeIsbn); previewCover(); };
 const cropImage = $('cropImage'), cropBox = $('cropBox');
 let crop, drag, cropRun, photoRun = 0;
@@ -753,6 +764,7 @@ function fill(book) {
     selectCategory(key,saved ? book[key] : recommendCategory(book,rules));
   }
   coverUrl = book.cover || (activeIsbn ? coverEndpoint(activeIsbn) : '');
+  if (beta) $('onlineCoverUrl').value = coverUrl;
   activeSource = book.source || ''; activeSourceUrl = book.source_url || '';
   previewCover();
   $('source').textContent = book.source || '手動填寫資料';
@@ -879,8 +891,16 @@ $('editor').addEventListener('submit', async e => {
     $('saveError').textContent = '書名必填，ISBN 可留空或填寫 10 或 13 碼。';
     return;
   }
-  const cover = isbn !== activeIsbn && coverUrl === coverEndpoint(activeIsbn)
+  let cover = isbn !== activeIsbn && coverUrl === coverEndpoint(activeIsbn)
     ? (isbn ? coverEndpoint(isbn) : '') : coverUrl;
+  if (beta) {
+    const value = $('onlineCoverUrl').value.trim();
+    cover = beta.onlineCover(value);
+    if (value && !cover) {
+      $('saveError').textContent = '封面圖片網址須以 HTTPS 開頭，或留空。';
+      return;
+    }
+  }
   const book = {isbn, cover, source: activeSource, source_url: activeSourceUrl};
   if (editingId) { book.id = editingId; book.revision = editingRevision; }
   fields.forEach(k => book[k] = $(k).value.trim());
