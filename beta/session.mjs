@@ -1,10 +1,11 @@
-import {createStore,onlineCover} from './sheets.mjs';
+import {createStore,driveCoverId,onlineCover} from './sheets.mjs';
 
 export function createBeta(window,document,connect = createStore) {
   const scope = 'https://www.googleapis.com/auth/drive.file';
   const $ = id => document.getElementById(id);
   let store, generation = 0;
   let hooks;
+  const covers = new Map();
   window.addEventListener('pagehide',() => {
     if (hooks) reset('請重新連接 Google Drive。');
   });
@@ -13,6 +14,8 @@ export function createBeta(window,document,connect = createStore) {
     generation++;
     store?.close();
     store = undefined;
+    for (const cover of covers.values()) if (cover.url) URL.revokeObjectURL(cover.url);
+    covers.clear();
     hooks.clear();
     $('tools').hidden = $('recentBooks').hidden = $('journalLedger').hidden = true;
     $('retryGoogle').disabled = false;
@@ -27,6 +30,23 @@ export function createBeta(window,document,connect = createStore) {
       if (store === current && error.disconnect) reset(error.message);
       throw error;
     }
+  }
+
+  function coverImage(value) {
+    const cached = covers.get(value);
+    if (cached) return cached.promise;
+    const current = store;
+    const cover = {};
+    cover.promise = run(current => current.readCover(value)).then(blob => {
+      if (store !== current) throw new Error('已登出。');
+      cover.url = URL.createObjectURL(blob);
+      return cover.url;
+    }).catch(error => {
+      if (covers.get(value) === cover) covers.delete(value);
+      throw error;
+    });
+    covers.set(value,cover);
+    return cover.promise;
   }
 
   async function authorize() {
@@ -72,8 +92,8 @@ export function createBeta(window,document,connect = createStore) {
     $('logout').onclick = () => reset('已登出閱讀存摺，可重新選擇 Google 帳號。');
     $('backup').textContent = '開啟我的試算表';
     $('backup').onclick = () => { if (store) window.open(store.url,'_blank','noopener,noreferrer'); };
-    for (const id of ['importBackup','takeCover','chooseCover','findCover','coverControls']) $(id).hidden = true;
-    $('importBackup').onclick = $('takeCover').onclick = $('chooseCover').onclick = null;
+    $('importBackup').hidden = $('findCover').hidden = true;
+    $('importBackup').onclick = null;
     const button = $('retryGoogle');
     button.disabled = true;
     hooks.status('正在載入 Google 授權…');
@@ -91,9 +111,9 @@ export function createBeta(window,document,connect = createStore) {
   }
 
   return {
-    start,onlineCover,
+    start,onlineCover,driveCoverId,coverImage,
     load:() => run(current => current.load()),
-    save:(book,original) => run(current => current.save(book,original)),
+    save:(book,original,photo) => run(current => current.save(book,original,photo)),
     remove:book => run(current => current.remove(book))
   };
 }

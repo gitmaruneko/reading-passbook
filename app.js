@@ -74,6 +74,7 @@ if (!beta) try {
 let databaseConnected = false, editingRevision = null, activeSource = '', activeSourceUrl = '', editorRun = 0, coverLoading = false;
 let authProvider = 'code', googleLoading = false, googleScript = null;
 let activeIsbn = '', editingId = null, coverUrl = '', stream = null, scanning = false, reader = null, controls = null;
+let coverPhotoDraft = null;
 let cameraRun = 0, zxingLoading = null, scanTimer = null;
 let lookupRun = 0, lookupController = null;
 let scanCandidate = '', scanCount = 0, scanFirstSeen = 0, scanLastSeen = 0;
@@ -85,6 +86,7 @@ function updateSaveButtons() {
   $('deleteBook').disabled = $('closeBook').disabled = saving;
   $('closeEntry').disabled = $('changeIsbn').disabled = saving;
   for (const id of ['takeCover','chooseCover','findCover']) $(id).disabled = saving || coverLoading;
+  if (beta) $('onlineCoverUrl').disabled = $('clearDriveCover').disabled = saving || coverLoading;
   for (const name of ['isbn','title','manual']) $(name+'Mode').disabled = saving;
 }
 let mode = 'isbn', preferenceKey = '', preferences = {};
@@ -151,6 +153,7 @@ function showScanner() {
   $('editor').reset();
   $('cover').removeAttribute('src');
   activeIsbn = coverUrl = '';
+  coverPhotoDraft = null;
   editorRun++;
   editingId = editingRevision = null;
   $('entryTitle').textContent = '新增書籍';
@@ -275,6 +278,7 @@ function clearLibrary() {
   $('readingYear').value = taiwanToday().slice(0,4);
   editingId = editingRevision = null;
   activeIsbn = coverUrl = '';
+  coverPhotoDraft = null;
   $('cover').onload = $('cover').onerror = null;
   $('cover').removeAttribute('src');
   $('cover').hidden = true;
@@ -478,11 +482,24 @@ $('backupFile').addEventListener('change', async () => {
   finally { $('importBackup').disabled = false; $('backupFile').value = ''; }
 });
 function coverEndpoint(isbn) { return beta ? '' : '/api/cover?isbn=' + encodeURIComponent(isbn); }
+const coverImageRequests = new WeakMap();
 function setCoverImage(img, cover, isbn, onFailure = () => {}) {
   if (beta) {
+    const request = {};
+    coverImageRequests.set(img,request);
     img.referrerPolicy = 'no-referrer';
     img.onerror = () => { img.onerror = null; img.src = '/placeholder.svg'; };
-    img.src = beta.onlineCover(cover) || '/placeholder.svg';
+    if (beta.driveCoverId(cover)) {
+      const version = sessionVersion;
+      const load = () => beta.coverImage(cover).then(url => {
+        if (version === sessionVersion && coverImageRequests.get(img) === request && img.isConnected !== false) img.src = url;
+      }).catch(() => {});
+      if (img.loading === 'lazy') {
+        const onload = img.onload;
+        img.onload = () => { img.onload = onload; onload?.(); load(); };
+      } else load();
+      img.src = '/placeholder.svg';
+    } else img.src = beta.onlineCover(cover) || '/placeholder.svg';
     return;
   }
   // Avoid reusing responses stored under the old public cache policy.
@@ -497,8 +514,16 @@ function setCoverImage(img, cover, isbn, onFailure = () => {}) {
 }
 function previewCover() {
   if (beta) {
-    $('cover').hidden = false;
-    setCoverImage($('cover'),coverUrl,activeIsbn);
+    const img = $('cover');
+    img.hidden = false;
+    const uploaded = beta.driveCoverId(coverUrl);
+    $('clearDriveCover').hidden = !coverPhotoDraft && !uploaded;
+    $('coverMessage').textContent = coverPhotoDraft ? '已選取照片，儲存後會上傳到你的 Google Drive。'
+      : uploaded ? '封面已儲存在你的 Google Drive。' : '';
+    if (coverPhotoDraft) {
+      coverImageRequests.delete(img);
+      img.src = coverPhotoDraft.preview;
+    } else setCoverImage(img,coverUrl,activeIsbn);
     return;
   }
   $('findCover').hidden = !activeIsbn;
@@ -514,14 +539,18 @@ function previewCover() {
   });
 }
 if (beta) {
-  $('photoCoverActions').hidden = true;
   $('onlineCoverField').hidden = false;
   $('onlineCoverUrl').onchange = () => {
     const value = $('onlineCoverUrl').value.trim();
     if (!value || beta.onlineCover(value)) {
+      coverPhotoDraft = null;
       coverUrl = value;
       previewCover();
     }
+  };
+  $('clearDriveCover').onclick = () => {
+    $('onlineCoverUrl').value = '';
+    $('onlineCoverUrl').onchange();
   };
 }
 $('findCover').onclick = () => { coverUrl = coverEndpoint(activeIsbn); previewCover(); };
@@ -677,7 +706,15 @@ $('confirmCrop').onclick = () => {
     $('cropError').textContent = '無法產生封面，請縮小裁切範圍再試。';
     return;
   }
-  coverUrl = content;
+  if (beta) {
+    const bytes = Uint8Array.from(atob(content.slice(content.indexOf(',')+1)),char => char.charCodeAt(0));
+    if (bytes.length > 1024*1024) {
+      $('cropError').textContent = '封面超過 1 MiB，請縮小裁切範圍再試。';
+      return;
+    }
+    coverPhotoDraft = {blob:new Blob([bytes],{type:'image/jpeg'}),preview:content};
+    coverUrl = $('onlineCoverUrl').value = '';
+  } else coverUrl = content;
   $('cropDialog').close();
   previewCover();
 };
@@ -763,8 +800,12 @@ function fill(book) {
     const saved = editingId || book[key] || book[key+'At'];
     selectCategory(key,saved ? book[key] : recommendCategory(book,rules));
   }
-  coverUrl = book.cover || (activeIsbn ? coverEndpoint(activeIsbn) : '');
-  if (beta) $('onlineCoverUrl').value = coverUrl;
+  coverPhotoDraft = null;
+  if (beta) {
+    const online = beta.onlineCover(book.cover || '');
+    $('onlineCoverUrl').value = online;
+    coverUrl = beta.driveCoverId(book.cover) ? book.cover : online;
+  } else coverUrl = book.cover || (activeIsbn ? coverEndpoint(activeIsbn) : '');
   activeSource = book.source || ''; activeSourceUrl = book.source_url || '';
   previewCover();
   $('source').textContent = book.source || '手動填寫資料';
@@ -893,9 +934,11 @@ $('editor').addEventListener('submit', async e => {
   }
   let cover = isbn !== activeIsbn && coverUrl === coverEndpoint(activeIsbn)
     ? (isbn ? coverEndpoint(isbn) : '') : coverUrl;
+  let photo;
   if (beta) {
     const value = $('onlineCoverUrl').value.trim();
-    cover = beta.onlineCover(value);
+    cover = value ? beta.onlineCover(value) : (beta.driveCoverId(coverUrl) ? coverUrl : '');
+    if (!value) photo = coverPhotoDraft;
     if (value && !cover) {
       $('saveError').textContent = '封面圖片網址須以 HTTPS 開頭，或留空。';
       return;
@@ -943,7 +986,7 @@ $('editor').addEventListener('submit', async e => {
   updateSaveButtons();
   const version = sessionVersion;
   try {
-    const data = beta ? {record:await beta.save({...book,id:draftId},original)}
+    const data = beta ? {record:await beta.save({...book,id:draftId},original,photo)}
       : await api(editingId ? '/api/records/' + encodeURIComponent(editingId) : '/api/records', {
       method: editingId ? 'PUT' : 'POST', body:JSON.stringify(book),
     });

@@ -1,4 +1,5 @@
 const drive = 'https://www.googleapis.com/drive/v3/files';
+const driveUpload = 'https://www.googleapis.com/upload/drive/v3/files';
 const sheets = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const mimeType = 'application/vnd.google-apps.spreadsheet';
 const marker = 'readingPassbookBeta';
@@ -19,10 +20,18 @@ export function onlineCover(value) {
   return '';
 }
 
+export function driveCoverId(value) {
+  return /^drive:([\w-]+)$/.exec(value)?.[1] || '';
+}
+
+function savedCover(value) {
+  return driveCoverId(value) ? value : onlineCover(value);
+}
+
 function encode(book) {
   return columns.map(key => {
     if (key === 'readers') return (book.readers || []).join('、');
-    if (key === 'cover') return onlineCover(book.cover);
+    if (key === 'cover') return savedCover(book.cover);
     return String(book[key] ?? '');
   });
 }
@@ -39,7 +48,7 @@ function decode(values) {
     book.readers = book.readers ? book.readers.split('、') : [];
     book.pen = book.pen === 'true';
     book.library = book.origin === '圖書館';
-    book.cover = onlineCover(book.cover);
+    book.cover = savedCover(book.cover);
     if (!histories.has(book.id)) histories.set(book.id,new Map());
     const versions = histories.get(book.id);
     const prior = versions.get(book.revision);
@@ -60,25 +69,27 @@ function decode(values) {
 export function createStore(token,expiresIn,fetcher = fetch) {
   const deadline = Date.now() + Number(expiresIn)*1000;
   let fileId = '', busy = false;
+  const coverUploads = new WeakMap();
   const controller = new AbortController();
   function close() {
     token = '';
     controller.abort();
   }
-  async function request(url,method = 'GET',body) {
+  async function request(url,method = 'GET',body,{contentType = 'application/json', image = false, cover = false, allowConflict = false} = {}) {
     if (!token || !(Date.now() < deadline)) fail('Google 授權已到期，請重新連接。',true);
     let response,data;
     try {
       response = await fetcher(url,{
         method,redirect:'error',credentials:'omit',cache:'no-store',signal:controller.signal,
-        headers:{Authorization:'Bearer '+token,...(body ? {'Content-Type':'application/json'} : {})},
-        body:JSON.stringify(body)
+        headers:{Authorization:'Bearer '+token,...(body ? {'Content-Type':contentType} : {})},
+        body:contentType === 'application/json' ? JSON.stringify(body) : body
       });
-      data = await response.json().catch(() => null);
+      data = image && response.ok ? await response.blob() : await response.json().catch(() => null);
     } catch { fail('Google 連線中斷，請重新載入確認寫入結果。'); }
     if (!token) fail('已登出。');
     if (response.ok && data) return data;
-    const api = url.startsWith(drive) ? 'Google Drive API' : 'Google Sheets API';
+    if (allowConflict && response.status === 409) return null;
+    const api = url.startsWith(sheets) ? 'Google Sheets API' : 'Google Drive API';
     const reason = data?.error?.errors?.[0]?.reason;
     // Map known error codes only. Never display Google response bodies or request headers.
     const details = data?.error?.details;
@@ -88,6 +99,7 @@ export function createStore(token,expiresIn,fetcher = fetch) {
       fail(api+' 尚未啟用或設定尚未生效。請開發者在 公開版用戶端所屬的 Google Cloud 專案啟用此 API，稍後再試。');
     }
     if (reason === 'storageQuotaExceeded' || response.status === 507) fail('Google Drive 空間不足，請釋放空間後重試。');
+    if (cover && [403,404].includes(response.status)) fail('無法存取 Google Drive 封面，請確認檔案和資料夾權限。');
     if (response.status === 404) fail(missing,true);
     if (response.status === 429 || /rateLimit|userRateLimit/i.test(reason)) fail('Google 使用次數已達上限，請稍後重試。');
     if (response.status === 403) {
@@ -99,6 +111,69 @@ export function createStore(token,expiresIn,fetcher = fetch) {
       fail(api+'（403）拒絕存取。請確認 公開版專案已啟用此 API，並檢查帳號及檔案權限。',true);
     }
     fail('無法存取 Google 試算表，請檢查服務設定或稍後重試。');
+  }
+  async function coverFolder() {
+    const folderType = 'application/vnd.google-apps.folder';
+    const params = new URLSearchParams({
+      q:`'me' in owners and trashed = false and mimeType = '${folderType}' and appProperties has { key='readingPassbookCovers' and value='${fileId}' }`,
+      spaces:'drive',fields:'nextPageToken,incompleteSearch,files(id,shared)',orderBy:'createdTime'
+    });
+    do {
+      const page = await request(drive+'?'+params);
+      if (page.incompleteSearch || !Array.isArray(page.files)) fail('Drive 封面資料夾搜尋不完整，請再試一次。');
+      const folder = page.files.find(item => item.id && item.shared === false);
+      if (folder) return folder.id;
+      if (!page.nextPageToken) break;
+      params.set('pageToken',page.nextPageToken);
+    } while (true);
+    const folder = await request(drive+'?fields=id,shared','POST',{
+      name:'閱讀存摺封面',mimeType:folderType,appProperties:{readingPassbookCovers:fileId}
+    },{cover:true});
+    if (!folder.id || folder.shared !== false) fail('無法建立私人封面資料夾。');
+    return folder.id;
+  }
+  async function uploadCover(photo) {
+    if (photo.blob?.type !== 'image/jpeg' || !photo.blob.size || photo.blob.size > 1024*1024) {
+      fail('封面須為 1 MiB 以內的 JPEG 圖片。');
+    }
+    let upload = coverUploads.get(photo);
+    if (!upload) {
+      const folder = await coverFolder();
+      const {ids} = await request(drive+'/generateIds?count=1&space=drive');
+      if (!/^[\w-]+$/.test(ids?.[0] || '')) fail('無法取得 Google Drive 封面識別碼。');
+      upload = {id:ids[0],folder,complete:false};
+      coverUploads.set(photo,upload);
+    }
+    if (!upload.complete) {
+      const appProperties = {readingPassbookCover:fileId};
+      const metadata = {id:upload.id,name:`封面-${upload.id}.jpg`,mimeType:'image/jpeg',parents:[upload.folder],appProperties};
+      const boundary = 'passbook_'+crypto.randomUUID();
+      const body = new Blob([
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+        `--${boundary}\r\nContent-Type: image/jpeg\r\n\r\n`,photo.blob,`\r\n--${boundary}--\r\n`
+      ]);
+      const uploaded = await request(driveUpload+'?uploadType=multipart&fields=id','POST',body,{
+        contentType:'multipart/related; boundary='+boundary,cover:true,allowConflict:true
+      });
+      if (uploaded) {
+        if (uploaded.id !== upload.id) fail('無法確認封面上傳結果。');
+      } else {
+        const existing = await request(drive+'/'+upload.id+'?fields=id,trashed,mimeType,parents,appProperties','GET',undefined,{cover:true});
+        if (existing.id !== upload.id || existing.trashed || existing.mimeType !== 'image/jpeg' ||
+            !existing.parents?.includes(upload.folder) || existing.appProperties?.readingPassbookCover !== fileId) {
+          fail('無法確認先前上傳的封面。');
+        }
+      }
+      upload.complete = true;
+    }
+    return 'drive:'+upload.id;
+  }
+  async function readCover(value) {
+    const id = driveCoverId(value);
+    if (!id) fail('Google Drive 封面識別碼無效。');
+    const image = await request(drive+'/'+id+'?alt=media','GET',undefined,{image:true,cover:true});
+    if (image.type !== 'image/jpeg' || !image.size || image.size > 1024*1024) fail('Google Drive 封面格式無效。');
+    return image;
   }
   async function find() {
     const params = new URLSearchParams({
@@ -165,19 +240,23 @@ export function createStore(token,expiresIn,fetcher = fetch) {
   async function load(confirmRepair) {
     return [...(await read(confirmRepair)).values()].filter(book => book.action === 'save').reverse();
   }
-  async function change(book,original,remove = false) {
+  async function change(book,original,remove = false,photo) {
     const latest = (await read()).get(book.id);
     const next = remove ? {id:book.id,action:'delete',pen:false} : {...book,pen:!!book.pen,action:'save'};
     next.revision = (original?.revision || 0)+1;
+    const canWrite = original ? latest && latest.revision === book.revision &&
+      JSON.stringify(encode(latest)) === JSON.stringify(encode(original)) : !latest;
+    if (photo) {
+      if (!canWrite && !coverUploads.get(photo)?.complete) fail(conflict);
+      next.cover = await uploadCover(photo);
+    }
     const row = encode(next);
     function matches(item) {
       return item && encode(item).every((value,i) => value === row[i] ||
         (!original && columns[i].endsWith('CategoryAt')));
     }
     if (matches(latest)) return latest;
-    if (original ? !latest || latest.id !== original.id || latest.revision !== book.revision ||
-        JSON.stringify(encode(latest)) !== JSON.stringify(encode(original)) : latest) fail(conflict);
-    if (remove && !original) fail(conflict);
+    if (!canWrite || (remove && !original)) fail(conflict);
     // Never address an existing row by position. A racing writer leaves both versions visible.
     await request(values()+range+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS','POST',{values:[row]});
     const result = (await read()).get(book.id);
@@ -193,8 +272,8 @@ export function createStore(token,expiresIn,fetcher = fetch) {
         ? navigator.locks.request('reading-passbook-beta',{signal:controller.signal},fn) : fn());
     } finally { busy = false; }
   }
-  return {close,open:confirm => exclusive(() => open(confirm)),load:() => exclusive(() => load()),
-    save:(book,original) => exclusive(() => change(book,original)),
+  return {close,readCover,open:confirm => exclusive(() => open(confirm)),load:() => exclusive(() => load()),
+    save:(book,original,photo) => exclusive(() => change(book,original,false,photo)),
     remove:book => exclusive(() => change(book,book,true)),
     get url() { return 'https://docs.google.com/spreadsheets/d/'+encodeURIComponent(fileId)+'/edit'; }};
 }

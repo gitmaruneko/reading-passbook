@@ -1216,17 +1216,29 @@ test('a library ebook retains both flags and only its loan subtotal includes its
 });
 
 test('Sheets book editor replaces the cover with a valid HTTPS image URL',async () => {
-  const {onlineCover} = await import('./beta/sheets.mjs');
+  const {createBeta} = await import('./beta/session.mjs');
   const writes = [];
-  const ui = setup({betaSetup:() => ({
-    start: view => view.show([exampleBook]), onlineCover,
-    async save(book) { writes.push(book); return book; },
-  })});
+  let authorize;
+  const ui = setup({betaSetup(window,document) {
+    document.querySelector = () => ({content:'beta.apps.googleusercontent.com'});
+    window.google.accounts.oauth2 = {
+      initTokenClient(config) { authorize = config.callback; return {requestAccessToken(){}}; },
+      hasGrantedAllScopes:() => true
+    };
+    return createBeta(window,document,() => ({
+      open:async () => [{...exampleBook,cover:''}],
+      async save(book) { writes.push(book); return book; },
+    }));
+  }});
   await ui.ready;
+  await ui.get('retryGoogle').onclick();
+  await authorize({access_token:'test-account',expires_in:3600});
   ui.get('list').children[0].children[0].onclick();
   const coverField = ui.get('onlineCoverUrl');
-  assert.equal(coverField.value, exampleBook.cover);
-  assert.equal(ui.get('photoCoverActions').hidden, true);
+  assert.equal(ui.get('coverControls').hidden, false);
+  assert.equal(ui.get('onlineCoverField').hidden, false);
+  assert.equal(coverField.value, '');
+  assert.equal(ui.get('photoCoverActions').hidden, false);
 
   coverField.value = 'http://example.com/insecure.jpg';
   await ui.get('editor').listeners.submit({preventDefault(){}});
@@ -1240,7 +1252,82 @@ test('Sheets book editor replaces the cover with a valid HTTPS image URL',async 
   assert.equal(writes[0].cover, 'https://example.com/replacement.jpg');
 });
 
+test('Sheets saves ISBN results with a private cover fallback as books without a cover',async () => {
+  const {onlineCover,driveCoverId} = await import('./beta/sheets.mjs');
+  const writes = [];
+  const ui = setup({betaSetup:() => ({
+    start: view => view.show([]), onlineCover, driveCoverId,
+    async save(book) { writes.push(book); return book; },
+  })});
+  await ui.ready;
+  const isbn = '9789864178322';
+  ui.context.fetch = async path => {
+    assert.equal(path, '/api/book?isbn=' + isbn);
+    return {ok:true,json:async () => ({isbn,title:'別讓鴿子開公車！',cover:'/api/cover?isbn=' + isbn})};
+  };
+  await vm.runInContext(`lookup('${isbn}')`,ui.context);
+  assert.equal(ui.get('cover').src, '/placeholder.svg');
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(ui.get('saveError').textContent, '');
+  assert.equal(writes[0].cover, '');
+});
+
+test('Sheets uploads a cropped file only on save and keeps it available for retry',async () => {
+  const {onlineCover,driveCoverId} = await import('./beta/sheets.mjs');
+  const writes = [];
+  const ui = setup({betaSetup:() => ({
+    start: view => view.show([exampleBook]), onlineCover, driveCoverId,
+    async save(book,original,photo) {
+      writes.push({book,photo});
+      if (writes.length === 1) throw Error('連線中斷');
+      return photo ? {...book,cover:'drive:uploaded'} : book;
+    },
+    coverImage:async () => 'blob:saved-cover',
+  })});
+  await ui.ready;
+  ui.get('list').children[0].children[0].onclick();
+  const jpeg = 'data:image/jpeg;base64,/9j/2Q==';
+  Object.assign(ui.context,{Blob,atob,Image:class {
+    naturalWidth = 200;
+    naturalHeight = 300;
+    async decode() {}
+  },URL:{createObjectURL:() => 'blob:local-cover',revokeObjectURL(){}}});
+  const canvasContext = {drawImage(){},fillRect(){}};
+  ui.get('cropImage').getContext = () => canvasContext;
+  ui.get('cropStage').style = {setProperty(){}};
+  ui.get('cropBox').style = {};
+  const create = ui.context.document.createElement;
+  ui.context.document.createElement = tag => tag === 'canvas'
+    ? {getContext:() => canvasContext,toDataURL:() => jpeg} : create(tag);
+  const input = ui.get('coverFile');
+  input.files = [new Blob([Uint8Array.of(255,216,255,217)],{type:'image/jpeg'})];
+  await input.listeners.change();
+  assert.equal(ui.get('cropDialog').open,true);
+  ui.get('confirmCrop').onclick();
+  assert.equal(ui.get('cover').src,jpeg);
+  assert.equal(writes.length,0);
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(ui.get('cover').src,jpeg);
+  assert.match(ui.get('saveError').textContent,/連線中斷/);
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(writes[0].photo,writes[1].photo);
+  assert.equal(writes[0].photo.blob.type,'image/jpeg');
+  assert.equal(ui.get('bookDialog').open,false);
+  ui.get('list').children[0].children[0].onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.get('cover').src,'blob:saved-cover');
+  assert.equal(ui.get('onlineCoverUrl').value,'');
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(writes[2].photo,null);
+  assert.equal(writes[2].book.cover,'drive:uploaded');
+  ui.get('list').children[0].children[0].onclick();
+  ui.get('clearDriveCover').onclick();
+  await ui.get('editor').listeners.submit({preventDefault(){}});
+  assert.equal(writes[3].book.cover,'');
+});
+
 test('Sheets and private libraries display identical reader, edition, category and currency totals',async () => {
+  const {onlineCover,driveCoverId} = await import('./beta/sheets.mjs');
   const shared = {...exampleBook,readers:['我','孩子'],childCategory:'故事',origin:'自購'};
   const books = [
     shared,
@@ -1250,7 +1337,7 @@ test('Sheets and private libraries display identical reader, edition, category a
   ];
   const privateUI = setup({initialRemoteRecords:books});
   const sheetsUI = setup({betaSetup:() => ({
-    start:ui => ui.show(books), onlineCover:value => value
+    start:ui => ui.show(books), onlineCover, driveCoverId
   })});
   await Promise.all([privateUI.ready,sheetsUI.ready]);
   assert.equal(sheetsUI.get('priceTotal').textContent,'NT$ 866');

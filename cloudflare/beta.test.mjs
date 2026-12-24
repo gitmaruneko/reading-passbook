@@ -41,6 +41,61 @@ function google() {
 const book = {id:'a',title:'=1+1',isbn:'0123456789',notes:'<b>note</b>',readers:['我','孩子'],
   reading:'已讀完',finishedDate:'2026',cover:'data:image/png;base64,AAAA'};
 
+test('a private cover survives a lost upload or Sheets response and loads on another device',async () => {
+  const g = google();
+  const jpeg = new Blob([Uint8Array.of(255,216,255,217)],{type:'image/jpeg'});
+  const photo = {blob:jpeg};
+  let folder, uploaded, generated = 0, creates = 0;
+  const fetcher = async (url,options) => {
+    const target = new URL(url);
+    assert.equal(options.headers.Authorization,'Bearer memory-only');
+    if (target.pathname.endsWith('/generateIds')) {
+      generated++;
+      return Response.json({ids:['cover_123']});
+    }
+    if (target.pathname === '/upload/drive/v3/files') {
+      creates++;
+      assert.equal(target.searchParams.get('uploadType'),'multipart');
+      assert.match(options.headers['Content-Type'],/^multipart\/related; boundary=/);
+      const body = await options.body.text();
+      assert.match(body,/"id":"cover_123"/);
+      assert.match(body,/"parents":\["covers_folder"\]/);
+      assert.match(body,/Content-Type: image\/jpeg/);
+      assert.doesNotMatch(body,/"permissions"/);
+      if (uploaded) return Response.json({error:{}},{status:409});
+      uploaded = true;
+      throw new Error('Upload accepted, response lost');
+    }
+    if (target.pathname.endsWith('/files/cover_123')) {
+      if (target.searchParams.get('alt') === 'media') return new Response(jpeg);
+      return Response.json({id:'cover_123',mimeType:'image/jpeg',parents:['covers_folder'],
+        appProperties:{readingPassbookCover:'private'},trashed:false});
+    }
+    if (target.pathname === '/drive/v3/files' && options.method === 'GET' && target.searchParams.get('q').includes('readingPassbookCovers')) {
+      return Response.json({files:folder ? [folder] : []});
+    }
+    if (target.pathname === '/drive/v3/files' && options.method === 'POST' && JSON.parse(options.body).mimeType === 'application/vnd.google-apps.folder') {
+      folder = {...JSON.parse(options.body),id:'covers_folder',shared:false};
+      return Response.json(folder);
+    }
+    return g.fetch(url,options);
+  };
+  const a = createStore('memory-only',3600,fetcher), b = createStore('memory-only',3600,fetcher);
+  await a.open(() => true);
+  await assert.rejects(a.save(book,undefined,photo),/連線中斷/);
+  assert.equal(g.rows.length,1);
+  g.lose = true;
+  await assert.rejects(a.save(book,undefined,photo),/連線中斷/);
+  const saved = await a.save(book,undefined,photo);
+  assert.equal(saved.cover,'drive:cover_123');
+  assert.equal(generated,1);
+  assert.equal(creates,2);
+  assert.equal(g.rows.length,2);
+  assert.deepEqual(await b.open(assert.fail),[saved]);
+  assert.equal((await b.save({...saved,notes:'updated'},saved)).cover,saved.cover);
+  assert.deepEqual(new Uint8Array(await (await b.readCover(saved.cover)).arrayBuffer()),new Uint8Array(await jpeg.arrayBuffer()));
+});
+
 test('private creation, RAW text, lost response, repeat, other device, sort, conflict and deletion',async () => {
   const g = google(), a = g.device(), b = g.device();
   const open = a.open(() => true);
