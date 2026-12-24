@@ -280,6 +280,11 @@ def lookup(isbn):
     return result
 
 class Handler(SimpleHTTPRequestHandler):
+    static_paths = frozenset({
+        '/', '/index.html', '/app.js', '/style.css', '/vendor.js',
+        '/assets/reading-passbook-logo.webp', '/assets/reading-tree.webp',
+    })
+
     def respond_json(self, value, status=200):
         body = json.dumps(value, ensure_ascii=False).encode('utf-8')
         self.send_response(status)
@@ -373,13 +378,13 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(body)
-        elif path.path in ('/', '/index.html', '/app.js', '/style.css', '/vendor.js'):
+        elif path.path in self.static_paths:
             super().do_GET()
         else:
             self.send_error(404)
 
     def do_HEAD(self):
-        if urllib.parse.urlparse(self.path).path in ('/', '/index.html', '/app.js', '/style.css', '/vendor.js'):
+        if urllib.parse.urlparse(self.path).path in self.static_paths:
             super().do_HEAD()
         else:
             self.send_error(404)

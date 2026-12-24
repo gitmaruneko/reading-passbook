@@ -1,28 +1,34 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{
-  --ink:#2c241e;
+  --ink:#282b27;
   --brick:#a64022;
+  --journal-accent:#174a57;
+  --journal-action:#104d61;
+  --journal-rule:#e4e1db;
   --rule:#cebfaa;
   --serif:Georgia,"Songti TC","Noto Serif TC","PMingLiU","MingLiU",serif;
 }
 body{
-  margin:0;color:var(--ink);background:#faf4e9;
-  background-image:radial-gradient(ellipse at top left,#fffaf1,transparent 75%),repeating-linear-gradient(112deg,#aa754308 0 1px,transparent 1px 4px);
+  margin:0;color:var(--ink);background:#faf8f4;
+  background-image:radial-gradient(ellipse at top left,#fffcf7,transparent 75%);
   font:16px/1.55 system-ui,"Microsoft JhengHei",sans-serif;
   min-height:100vh;
 }
-header,main{width:min(92%,1420px);margin:auto}
+.passbook{--app-width:min(calc(100% - clamp(24px,3.4vw,56px)),1664px)}
+header,main{width:var(--app-width);margin:auto}
 header,nav,#home,.edithead,.ledger,.recent{display:flex;align-items:center}
-header{justify-content:space-between;border-bottom:1px solid var(--rule);padding:17px 0}
+header{position:relative;z-index:1;justify-content:space-between;padding:8px 0}
 h1,h2,h3,p,dl,dd{margin:0}
 h1,h2,h3,nav,.ledger,.book-title,.book-price{font-family:var(--serif)}
-h1{font-size:clamp(21px,2.2vw,34px)}
+h1{font-size:clamp(21px,2.5vw,40px)}
 h3{font-size:22px;margin-bottom:6px}
 nav{gap:clamp(14px,3vw,48px)}
 nav button,.tool-menu button{background:none;color:inherit;border-radius:0;padding:0;min-height:44px}
-#home{gap:.58em;letter-spacing:.06em}
-.mark{display:block;width:.23em;height:1.06em;background:var(--brick);transform:skew(-9deg);margin:0 .43em;box-shadow:-.4em .1em #b04c29,.4em -.1em #b04c29}
+#home{gap:.35em;letter-spacing:.06em}
+.mark{position:relative;display:block;width:clamp(33px,3.6vw,60px);aspect-ratio:1.05;overflow:hidden}
+.mark img{position:absolute;left:-8%;top:-16%;width:119%;max-width:none;filter:url(#logo-paper-key)}
+.logo-filter{position:absolute}
 #openBookshelf{font-size:clamp(16px,1.5vw,22px);letter-spacing:.06em;position:relative}
 #openBookshelf:before{content:"";position:absolute;left:clamp(-24px,-1.5vw,-7px);height:65%;top:17%;border-left:1px solid var(--rule)}
 #openBookshelf[aria-expanded=true],nav button:hover{color:var(--brick);box-shadow:0 2px var(--brick)}
@@ -35,22 +41,22 @@ details[open] summary:after{transform:rotate(225deg);margin-top:4px}
 .tool-menu button{display:block;width:100%;text-align:left;padding:0 16px;font-weight:500}
 .tool-menu button:hover{background:#f1e7d8}
 :focus-visible{outline:3px solid #87421e;outline-offset:4px}
-.intro{position:relative;display:flex;align-items:center;min-height:clamp(155px,15vw,228px);overflow:hidden}
-.intro h2{font-size:clamp(40px,4.6vw,72px);letter-spacing:.12em;line-height:1.2;border-left:5px solid var(--brick);padding-left:.55em}
-.sprig{width:32%;max-height:100%;position:absolute;right:0}
-.ledger{border-block:1px solid var(--rule);padding:26px 0;gap:3%}
+.intro{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,48%);align-items:center;gap:4%;min-height:clamp(210px,16.2vw,285px);padding-right:5%}
+.intro h2{font-size:clamp(40px,5vw,84px);letter-spacing:.1em;line-height:1.2;border-left:clamp(4px,.48vw,8px) solid var(--journal-accent);padding-left:.48em}
+.journal-art{display:block;width:min(100%,710px);height:auto;align-self:end;justify-self:end;margin:-64px 0 20px;pointer-events:none}
+.ledger{padding:22px 0;gap:3%}
 .ledger dl{display:grid;grid-template-columns:.82fr 1.2fr 1fr 1fr;flex:1;min-width:0}
-.ledger dl>div{padding-inline:clamp(12px,2.2vw,36px);border-left:1px solid var(--rule);min-width:0}
+.ledger dl>div{padding-inline:clamp(12px,2.4vw,40px);border-left:1px solid var(--journal-rule);min-width:0}
 .ledger dl>div:first-child{padding-left:0;border:none}
 dt{font-weight:650}
-.ledger dt{font-size:clamp(16px,1.25vw,20px);letter-spacing:.05em}
-.ledger dd{font-size:clamp(22px,2.2vw,35px);line-height:1.3;color:var(--brick);font-weight:600;white-space:pre-line;overflow-wrap:anywhere;margin-top:5px;font-variant-numeric:tabular-nums}
+.ledger dt{font-size:clamp(16px,1.45vw,24px);letter-spacing:.025em}
+.ledger dd{font-size:clamp(22px,2.5vw,42px);line-height:1.3;color:var(--journal-accent);font-weight:600;white-space:pre-line;overflow-wrap:anywhere;margin-top:5px;font-variant-numeric:tabular-nums}
 .ledger dl>div:first-child dd{font-size:18px;color:var(--ink)}
-#count{color:var(--brick);font-size:clamp(25px,2.4vw,38px)}
-#addBook{font-size:18px;letter-spacing:.06em;padding:12px 24px}
+#count{color:var(--journal-accent);font-size:clamp(25px,2.5vw,42px)}
+#addBook{min-height:48px;font-size:clamp(16px,1.25vw,21px);letter-spacing:.04em;padding:14px 26px;background:var(--journal-action);color:#fff;border-radius:8px}
 #addBook:before{content:"＋";margin-right:.45em}
-.recent{font-size:clamp(26px,2.4vw,38px);letter-spacing:.1em;gap:24px;margin:38px 0 28px}
-.recent:after{content:"";height:1px;flex:1;background:#838669}
+.recent{font-size:clamp(26px,2.65vw,44px);letter-spacing:.1em;gap:clamp(14px,2vw,34px);margin:clamp(30px,3.25vw,55px) 0 clamp(24px,3.25vw,55px)}
+.recent:after{content:"";height:1px;flex:1;background:var(--journal-rule)}
 .panel{padding:24px 0;border-bottom:1px solid var(--rule);margin-bottom:20px}
 #entryPanel,#connectionPanel{max-width:680px;margin-inline:auto}
 .edithead{gap:16px}
@@ -78,14 +84,14 @@ dt{font-weight:650}
 .book-title{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
 .book-name{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .unfinished-badge{flex:none;white-space:nowrap;padding:2px 9px;border-radius:1em;background:#ffead2;color:#91400d;font:600 13px/1.5 system-ui,"Microsoft JhengHei",sans-serif}
-#list .book-title{grid-area:1/2/2/4;align-self:end;font-size:clamp(17px,1.35vw,21px);font-weight:700;line-height:1.35}
+#list .book-title{grid-area:1/2/2/4;align-self:end;font-size:clamp(17px,1.55vw,25px);font-weight:700;line-height:1.35}
 #list .book-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #list .book-date{display:none}
 #list .book-readers{grid-area:2/2;justify-self:start;background:#e5e4ce;color:#36482f;border-radius:1em;font-size:13px;font-weight:600;padding:2px 9px}
-#list .book-origin{grid-area:2/3;color:#685c4c;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list .book-origin{grid-area:2/3;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #list .book-readers[hidden]~.book-origin{grid-column:2/4}
-#list .book-price{grid-area:3/2/4/4;align-self:start;font-size:clamp(17px,1.35vw,21px);line-height:1.3}
-.book-price{font-size:clamp(19px,1.6vw,26px);color:var(--brick);font-weight:600;overflow-wrap:anywhere}
+#list .book-price{grid-area:3/2/4/4;align-self:start;font-size:clamp(17px,1.65vw,27px);line-height:1.3}
+.book-price{font-size:clamp(19px,1.6vw,26px);color:var(--journal-accent);font-weight:600;overflow-wrap:anywhere}
 #shelfList .book-row{grid-template-columns:44px 1fr 100px 80px 100px;gap:16px;padding:14px 0;border-top:1px solid var(--rule);font-size:14px}
 #shelfList .book-thumb{width:100%}
 #shelfList .book-title{font-size:18px;font-weight:bold;overflow-wrap:anywhere}
@@ -212,7 +218,7 @@ button:disabled{cursor:wait;opacity:.55}
 @media(max-width:850px){
   .ledger{display:block;padding:20px 0}
   #addBook{margin-top:20px}
-  .sprig{width:40%}
+  .journal-art{align-self:center;margin:0}
 }
 @media(max-width:700px){
   #list{grid-template-columns:1fr;gap:12px}
@@ -230,9 +236,9 @@ button:disabled{cursor:wait;opacity:.55}
   #addBook{width:100%}
   .recent{margin:24px 0 20px}
   header{padding:9px 0}
-  .intro{min-height:126px}
+  .intro{min-height:106px;grid-template-columns:1fr;padding-right:0}
   .intro h2{font-size:clamp(30px,7.8vw,40px);padding-left:.38em;border-width:3px}
-  .sprig{width:46%;right:-4%}
+  .journal-art{display:none}
   #tools{font-size:14px}
   summary{gap:6px}
   .inputrow{flex-wrap:wrap}

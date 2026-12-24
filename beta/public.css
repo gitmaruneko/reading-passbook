@@ -18,7 +18,8 @@
 .public-page .brand {font:bold 26px var(--serif);letter-spacing:.08em;text-decoration:none;color:var(--ink)}
 .brand:before {content:"";display:inline-block;width:6px;height:24px;background:var(--brick);box-shadow:10px -3px #aa4e33;transform:skew(-9deg);margin:0 23px 0 4px;vertical-align:middle}
 .public-links {padding:22px 0 36px;border-top:1px solid var(--rule);font-size:15px}
-body:not(.public-page) .public-links {width:min(92%,1420px);margin:32px auto 0}
+.passbook .public-links {width:var(--app-width);margin:32px auto 0;border-color:var(--journal-rule)}
+.passbook .public-links a {color:var(--ink);text-decoration-color:var(--journal-accent)}
 .public-notice {margin:12px 0;font-size:15px}
 .public-links a {padding:6px 0}
 .public-page h1,.public-page h2 {font-family:var(--serif);line-height:1.35;letter-spacing:.04em;text-wrap:balance}

@@ -5,12 +5,15 @@ if (!/^\d+-[\w-]+\.apps\.googleusercontent\.com$/.test(client || '')) {
 }
 const root = new URL('../',import.meta.url);
 const out = new URL('dist-beta/',root);
-for (const folder of ['app/','privacy/','terms/']) {
+for (const folder of ['app/','privacy/','terms/','assets/']) {
   await mkdir(new URL(folder,out),{recursive:true});
 }
 for (const file of ['app.js','style.css','vendor.js','ZXING-BROWSER-LICENSE.txt','ZXING-LIBRARY-LICENSE.txt',
                     'beta/start.mjs','beta/session.mjs','beta/sheets.mjs','beta/placeholder.svg','beta/public.css']) {
   await copyFile(new URL(file,root),new URL(file.split('/').pop(),out));
+}
+for (const file of ['assets/reading-passbook-logo.webp','assets/reading-tree.webp']) {
+  await copyFile(new URL(file,root),new URL(file,out));
 }
 const html = await readFile(new URL('index.html',root),'utf8');
 const entry = /<script src="\/app\.js[^"]*"><\/script>/;
@@ -19,7 +22,6 @@ const footer = `<footer class="public-links">
   <a href="/">閱讀存摺首頁</a><a href="/privacy/">隱私權政策</a><a href="/terms/">服務條款</a>
   <a href="mailto:socialmaruneko@gmail.com">聯絡我們</a>
 </footer>`;
-const sprig = html.match(/<svg class="sprig"[\s\S]*?<\/svg>/)?.[0] || '';
 for (const [path,name] of [['','home'],['privacy/','privacy'],['terms/','terms']]) {
   const content = await readFile(new URL('beta/'+name+'.html',root),'utf8');
   const title = path ? (name === 'privacy' ? '隱私權政策' : '服務條款')+'｜閱讀存摺' : '閱讀存摺｜個人與家庭閱讀紀錄';
@@ -32,7 +34,7 @@ for (const [path,name] of [['','home'],['privacy/','privacy'],['terms/','terms']
 </head>
 <body class="public-page">
 <header><a class="brand" href="/">閱讀存摺</a><a href="/app/">開啟存摺 ↗</a></header>
-<main>${content.replace('<!-- sprig -->',sprig)}</main>
+<main>${content}</main>
 ${footer}
 </body></html>`);
 }

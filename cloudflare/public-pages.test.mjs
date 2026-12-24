@@ -10,7 +10,7 @@ test('public pages work without OAuth and link to the isolated app',async t => {
   const cwd = await mkdtemp(join(tmpdir(),'passbook-build-'));
   t.after(() => rm(cwd,{recursive:true,force:true}));
   for (const file of ['index.html','app.js','style.css','vendor.js','ZXING-BROWSER-LICENSE.txt',
-    'ZXING-LIBRARY-LICENSE.txt','scripts/build-beta.mjs','beta']) {
+    'ZXING-LIBRARY-LICENSE.txt','scripts/build-beta.mjs','beta','assets']) {
     await cp(new URL('../'+file,import.meta.url),join(cwd,file),{recursive:true});
   }
   const client = '123456-test.apps.googleusercontent.com';
