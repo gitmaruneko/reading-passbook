@@ -32,20 +32,30 @@ test('public pages work without OAuth and link to the isolated app',async t => {
       assert.match(html,/src="\/start.mjs"/);
       assert.match(html,/id="camera"/);
       assert.match(html,/id="browserNotice"[^>]* hidden/);
+      assert.match(html,/id="browserHelp" class="public-notice"/);
+      assert.match(html,/免費使用/);
+      assert.match(html,/舊紀錄與筆記仍留在 Google 試算表/);
       assert.match(html,/已移除書籍的筆記/);
       assert.match(html,/href="\/demo\/"/);
-      for (const label of ['書籍定價總額','我的書籍定價','孩子的書籍定價','實體書 · 定價','電子書 · 定價','圖書館 · 定價']) {
+      for (const label of ['書目總數','書籍定價總額','我的書籍定價','孩子的書籍定價','實體書 · 定價','電子書 · 定價','圖書館 · 定價']) {
         assert.ok(html.includes('<dt>'+label+'</dt>'),label);
       }
     } else if (path === '/demo/') {
       assert.match(html,/src="\/start.mjs"/);
       assert.match(html,/<body[^>]* data-demo>/);
       assert.match(html,/connect-src 'none'/);
+      assert.match(html,/共同閱讀會同時計入/);
       assert.doesNotMatch(html,/beta-client|accounts\.google\.com/);
     } else {
       assert.match(html,/href="\/app\/"/);
       assert.doesNotMatch(html,/<script|beta-client|accounts\.google\.com\/gsi/);
-      if (path === '/') assert.match(html,/href="\/demo\/"/);
+      if (path === '/') {
+        assert.match(html,/href="\/demo\/"/);
+        assert.match(html,/免費使用/);
+        assert.match(html,/舊紀錄與筆記仍留在 Google 試算表/);
+        assert.match(html,/<dt>小王子<\/dt><dd>孩子　12 月 6 日讀完/);
+        assert.match(html,/<dt>祕密花園<\/dt><dd>我、孩子　尚未讀完/);
+      }
     }
   }
 });

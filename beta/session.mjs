@@ -17,7 +17,7 @@ export function createBeta(window,document,connect = createStore) {
     for (const cover of covers.values()) if (cover.url) URL.revokeObjectURL(cover.url);
     covers.clear();
     hooks.clear();
-    $('tools').hidden = $('recentBooks').hidden = $('journalLedger').hidden = true;
+    $('tools').hidden = $('recentBooks').hidden = $('journalLedger').hidden = $('readerTotalsNote').hidden = true;
     $('retryGoogle').disabled = false;
     hooks.status(message);
   }
@@ -75,7 +75,7 @@ export function createBeta(window,document,connect = createStore) {
             const books = await store.open(message => window.confirm(message));
             if (attempt !== generation) return;
             hooks.show(books);
-            $('tools').hidden = $('recentBooks').hidden = $('journalLedger').hidden = false;
+            $('tools').hidden = $('recentBooks').hidden = $('journalLedger').hidden = $('readerTotalsNote').hidden = false;
           } catch (error) { cancel(error.message); }
         }
       });
@@ -87,7 +87,13 @@ export function createBeta(window,document,connect = createStore) {
     hooks = ui;
     $('connectionPanel').hidden = $('googleLogin').hidden = false;
     $('connectionHint').textContent = '用 Google 帳號直接開始，無需另行註冊。首次連接時，確認後會在你的 Google Drive 建立私人試算表。';
-    $('browserNotice').hidden = !/FBAN|FBAV|FB_IAB|Instagram|Barcelona|Threads/i.test(window.navigator?.userAgent || '');
+    const inApp = /FBAN|FBAV|FB_IAB|Instagram|Barcelona|Threads/i.test(window.navigator?.userAgent || '');
+    $('browserNotice').hidden = !inApp;
+    $('browserHelp').hidden = inApp;
+    const hostname = window.location?.hostname || '';
+    const domain = hostname.endsWith('.workers.dev') ? hostname.split('.').slice(-3).join('.') : '';
+    $('oauthDomain').textContent = domain;
+    $('oauthDomainNotice').hidden = !domain;
     $('googleButton').hidden = true;
     $('logout').textContent = '登出閱讀存摺／切換帳號';
     $('logout').onclick = () => reset('已登出閱讀存摺，可重新選擇 Google 帳號。');

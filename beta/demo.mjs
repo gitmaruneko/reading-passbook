@@ -2,23 +2,27 @@ import {driveCoverId,onlineCover} from './sheets.mjs';
 
 const sample = {isbn:'9789862342503',title:'窗邊的自然課',authors:'示範作者',price:'320',currency:'TWD'};
 
+export function demoBooks() {
+  return [
+    {id:'demo-1',title:'湖濱散記',price:'350',currency:'TWD',origin:'自購',format:'實體書',readers:['我'],adultCategory:'人文',reading:'已讀完',finishedDate:'2026-12-18'},
+    {id:'demo-2',title:'小王子',price:'280',currency:'TWD',origin:'圖書館',format:'實體書',readers:['孩子'],childCategory:'故事',reading:'已讀完',finishedDate:'2026-12-06'},
+    {id:'demo-3',title:'祕密花園',price:'240',currency:'TWD',origin:'自購',format:'電子書',readers:['我','孩子'],adultCategory:'人文',childCategory:'故事',reading:'尚未讀完'}
+  ];
+}
+
 export function createDemo(window,document) {
   const $ = id => document.getElementById(id);
-  const year = new Intl.DateTimeFormat('en',{timeZone:'Asia/Taipei',year:'numeric'}).format(new Date());
-  let books = [
-    {id:'demo-1',title:'山裡的郵局',price:'350',currency:'TWD',origin:'自購',format:'實體書',readers:['我'],finishedDate:year+'-01-07',notes:'喜歡主角沿著山路送信的那一章。'},
-    {id:'demo-2',title:'雨天探險隊',price:'280',currency:'TWD',origin:'圖書館',format:'實體書',readers:['孩子'],finishedDate:year+'-01-05'},
-    {id:'demo-3',title:'餐桌上的四季',price:'240',currency:'TWD',origin:'自購',format:'電子書',readers:['我','孩子'],reading:'尚未讀完'}
-  ];
+  let books = demoBooks();
 
   return {
     demo:sample,driveCoverId,onlineCover,
     start({show}) {
       for (const id of ['backup','importBackup','titleMode','photoCoverActions','onlineCoverField']) $(id).hidden = true;
-      for (const id of ['tools','recentBooks','journalLedger']) $(id).hidden = false;
+      for (const id of ['tools','recentBooks','journalLedger','readerTotalsNote']) $(id).hidden = false;
       $('camera').textContent = '模擬掃描 ISBN';
       $('logout').textContent = '結束示範';
       $('logout').onclick = () => window.location.assign('/');
+      $('readingYear').value = books[0].finishedDate.slice(0,4);
       show(books);
     },
     load:() => books,

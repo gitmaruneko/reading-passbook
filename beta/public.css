@@ -22,6 +22,7 @@
 .passbook .public-links {width:var(--app-width);margin:32px auto 0;border-color:var(--journal-rule)}
 .passbook .public-links a {color:var(--ink);text-decoration-color:var(--journal-accent)}
 .public-notice {margin:12px 0;font-size:15px}
+.public-notice.callout {border-left:3px solid var(--brick);padding:8px 12px;background:#f7ecdf}
 .sheet-notice {width:min(18rem,72vw);margin:4px 16px;padding:6px 0;font-size:14px;line-height:1.55}
 .demo-notice {width:var(--app-width);margin:12px auto;padding:12px 16px;background:#efe3d0;border-radius:6px;font-size:15px}
 .sheet-notice a,.demo-notice a {color:var(--brick);text-underline-offset:.25em}

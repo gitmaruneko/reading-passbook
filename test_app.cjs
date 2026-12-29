@@ -356,6 +356,12 @@ test('public demo scans, saves and exports sample data without accessing Google,
   await ui.ready;
   const get = ui.get;
   assert.equal(get('count').textContent,3);
+  assert.equal(get('annualCount').textContent,'2026 年讀完 2 冊 · 書單');
+  assert.match(contentText(get('annualList')),/湖濱散記.*小王子/);
+  assert.doesNotMatch(contentText(get('annualList')),/祕密花園/);
+  assert.equal(get('priceTotal').textContent,'NT$ 870');
+  assert.equal(get('myPriceTotal').textContent,'NT$ 590');
+  assert.equal(get('childPriceTotal').textContent,'NT$ 520');
   await get('addBook').onclick();
   await get('camera').onclick();
   assert.equal(get('title').value,'窗邊的自然課');
@@ -371,6 +377,49 @@ test('public demo scans, saves and exports sample data without accessing Google,
   const fresh = setup({betaSetup:createDemo});
   await fresh.ready;
   assert.equal(fresh.get('count').textContent,3);
+});
+
+test('public app shows the browser message for social user agents and warns before deleting',async () => {
+  const {createBeta} = await import('./beta/session.mjs');
+  let authorize, confirmations = [], removed = 0;
+  const ui = setup({betaSetup(window,document) {
+    window.navigator = {userAgent:'Mozilla/5.0 Mobile [FBAN/FBIOS;FBAV/500.0]'};
+    window.location = {hostname:'reading-passbook-public.yubanstudio.workers.dev'};
+    document.querySelector = () => ({content:'beta.apps.googleusercontent.com'});
+    window.google.accounts.oauth2 = {
+      initTokenClient({callback}) { authorize = callback; return {requestAccessToken(){}}; },
+      hasGrantedAllScopes:() => true
+    };
+    return createBeta(window,document,() => ({open:async () => [exampleBook],remove:async () => { removed++; }}));
+  }});
+  const get = ui.get;
+  await ui.ready;
+  assert.equal(get('browserNotice').hidden,false);
+  assert.equal(get('browserHelp').hidden,true);
+  assert.equal(get('oauthDomain').textContent,'yubanstudio.workers.dev');
+  await get('retryGoogle').onclick();
+  await authorize({access_token:'test',expires_in:3600});
+  vm.runInContext("openBook('book-1')",ui.context);
+  ui.context.confirm = message => {
+    confirmations.push(message);
+    return confirmations.length === 2;
+  };
+  await get('deleteBook').onclick();
+  assert.match(confirmations[0],/舊紀錄和筆記仍會留在 Google 試算表；有檢視權的人仍可看到/);
+  assert.match(confirmations[0],/封面也會保留在 Google Drive/);
+  assert.equal(removed,0);
+  assert.equal(get('count').textContent,1);
+  await get('deleteBook').onclick();
+  assert.equal(removed,1);
+  assert.equal(get('count').textContent,0);
+
+  const safari = setup({betaSetup(window,document) {
+    window.navigator = {userAgent:'Mozilla/5.0 Mobile Safari/604.1'};
+    return createBeta(window,document);
+  }});
+  await safari.ready;
+  assert.equal(safari.get('browserNotice').hidden,true);
+  assert.equal(safari.get('browserHelp').hidden,false);
 });
 
 test('beta consent, scan/save retry, logout, late refresh and switch account',async () => {

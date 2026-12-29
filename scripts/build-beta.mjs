@@ -1,4 +1,5 @@
 import {copyFile,mkdir,readFile,writeFile} from 'node:fs/promises';
+import {demoBooks} from '../beta/demo.mjs';
 const client = process.env.BETA_GOOGLE_CLIENT_ID;
 if (!/^\d+-[\w-]+\.apps\.googleusercontent\.com$/.test(client || '')) {
   throw new Error('請設定獨立的 BETA_GOOGLE_CLIENT_ID（Web 用戶端 ID）');
@@ -22,13 +23,22 @@ const footer = `<footer class="public-links">
   <a href="/">閱讀存摺首頁</a><a href="/about/">關於與常見問題</a><a href="/privacy/">隱私權政策</a><a href="/terms/">服務條款</a>
   <a href="mailto:socialmaruneko@gmail.com">聯絡我們</a>
 </footer>`;
+const dataNotice = '從書單移除書籍後，舊紀錄與筆記仍留在 Google 試算表，能檢視原始試算表的人也看得到。移除已上傳的封面後，圖片檔仍留在 Google Drive。';
+const readerNote = '書籍定價總額按書籍版本計算。共同閱讀會同時計入「我」和「孩子」的冊數、定價與分類。';
+const sampleRows = demoBooks().map(({title,readers,finishedDate}) => {
+  const [,month,day] = finishedDate?.split('-') || [];
+  const status = finishedDate ? `${Number(month)} 月 ${Number(day)} 日讀完` : '尚未讀完';
+  return `<div><dt>${title}</dt><dd>${readers.join('、')}　${status}</dd></div>`;
+}).join('\n');
 for (const [path,name,title] of [
   ['','home','閱讀存摺｜個人與家庭閱讀紀錄'],
   ['about/','about','關於與常見問題｜閱讀存摺'],
   ['privacy/','privacy','隱私權政策｜閱讀存摺'],
   ['terms/','terms','服務條款｜閱讀存摺']
 ]) {
-  const content = await readFile(new URL('beta/'+name+'.html',root),'utf8');
+  const content = (await readFile(new URL('beta/'+name+'.html',root),'utf8'))
+    .replace('<!-- demo-books -->',sampleRows)
+    .replace('<!-- data-notice -->',dataNotice);
   await writeFile(new URL(path+'index.html',out),`<!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -48,17 +58,23 @@ const app = html
   .replace('</main>','</main>'+footer)
   .replace(/<form id="connectForm">.*?<\/form>/,'')
   .replace('正在連接資料庫…','正在載入閱讀存摺…')
+  .replace('已讀書目','書目總數')
   .replace('總資產','書籍定價總額')
   .replaceAll('我的資產','我的書籍定價')
   .replaceAll('孩子的資產','孩子的書籍定價')
+  .replace('<p class="rate-note muted" id="rateNote"', `<p class="rate-note muted" id="readerTotalsNote" hidden>${readerNote}</p><p class="rate-note muted" id="rateNote"`)
+  .replace('<p class="rate-note muted" id="shelfRateNote"', `<p class="rate-note muted">${readerNote}</p><p class="rate-note muted" id="shelfRateNote"`)
   .replace('id="journalLedger"','id="journalLedger" hidden')
   .replace('id="recentBooks"','id="recentBooks" hidden')
   .replace('id="tools"','id="tools" hidden');
 
 await writeFile(new URL('app/index.html',out),app
   .replace('<head>', '<head><meta name="beta-client" content="'+client+'">')
-  .replace('<div id="googleLogin"', `<p class="public-notice">連接前請先閱讀<a href="/privacy/" target="_blank" rel="noopener">隱私權政策</a>與<a href="/terms/" target="_blank" rel="noopener">服務條款</a>。你也可以先<a href="/demo/">試用示範書冊</a>。</p>
-<p id="browserNotice" class="public-notice" hidden>你正在使用社群 App 的內建瀏覽器，Google 授權或相機掃描可能無法使用。請從右上角的選單選擇「在瀏覽器開啟」，或複製網址到 Safari 或 Chrome。</p><div id="googleLogin"`)
+  .replace('<div id="googleLogin"', `<p class="public-notice">免費使用。你也可以先<a href="/demo/">試用示範書冊</a>。</p>
+<p class="public-notice">${dataNotice} <a href="/privacy/" target="_blank" rel="noopener">隱私權政策</a> · <a href="/terms/" target="_blank" rel="noopener">服務條款</a></p>
+<p id="oauthDomainNotice" class="public-notice" hidden>Google 帳戶選擇畫面可能顯示 <strong id="oauthDomain"></strong>，這是閱讀存摺目前使用的 Cloudflare 網域。</p>
+<p id="browserNotice" class="public-notice callout" hidden>你正在使用社群 App 的內建瀏覽器，Google 授權或相機掃描可能無法使用。請從選單選擇「在瀏覽器開啟」，或複製網頁網址到 Safari 或 Chrome。</p>
+<p id="browserHelp" class="public-notice">從 Facebook、Instagram 或 Threads 進來且無法登入？請從社群 App 的選單選擇「在瀏覽器開啟」。</p><div id="googleLogin"`)
   .replace('<button id="backup"', '<p class="sheet-notice">原始試算表包含歷史紀錄和已移除書籍的筆記，有檢視權的人也能看到。只想分享書目時，可匯出 CSV，並先移除其中的私人筆記。</p><button id="backup"')
   .replace('<button id="export"', '<p class="sheet-notice">修改試算表或分享前，可先匯出目前的書單。<a href="/about/#backup">備份方式</a></p><button id="export"'));
 
@@ -66,4 +82,4 @@ await writeFile(new URL('demo/index.html',out),app
   .replace('<title>閱讀存摺</title>','<title>示範書冊｜閱讀存摺</title>')
   .replace('</head>',`<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; img-src 'self' data:"></head>`)
   .replace('<body class="passbook">','<body class="passbook" data-demo>')
-  .replace('<main>',`<main><p class="demo-notice">你正在試用示範書冊。可以模擬 ISBN 掃描、試編書目、查看統計和匯出 CSV。重新整理會重設資料。<a href="/app/">連接 Google Drive 開始記錄</a></p>`));
+  .replace('<main>',`<main><p class="demo-notice">可以模擬 ISBN 掃描、試編書目、查看統計和匯出 CSV。重新整理會重設示範資料。<a href="/app/">連接 Google Drive 免費使用</a></p>`));
