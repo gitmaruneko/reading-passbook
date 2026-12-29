@@ -37,7 +37,7 @@ test('public pages work without OAuth and link to the isolated app',async t => {
       assert.match(html,/舊紀錄與筆記仍留在 Google 試算表/);
       assert.match(html,/已移除書籍的筆記/);
       assert.match(html,/href="\/demo\/"/);
-      for (const label of ['書目總數','書籍定價總額','我的書籍定價','孩子的書籍定價','實體書 · 定價','電子書 · 定價','圖書館 · 定價']) {
+      for (const label of ['書目總數','書籍定價總額','我的書籍定價','孩子的書籍定價','實體書','電子書','圖書館']) {
         assert.ok(html.includes('<dt>'+label+'</dt>'),label);
       }
     } else if (path === '/demo/') {
