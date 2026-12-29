@@ -217,6 +217,7 @@ $('addBook').onclick = () => {
   if (!$('entryPanel').hidden) return closeEntry();
   showScanner();
   setEntryOpen(true);
+  if (beta?.demo) return;
   // Request permission directly from the tap, before any asynchronous work.
   return $('camera').onclick();
 };
@@ -295,7 +296,7 @@ function clearLibrary() {
   render();
 }
 async function api(path, options = {}, raw = false) {
-  if (beta && !path.startsWith('/api/books?')) throw new Error('試用版不支援此操作。');
+  if (beta && (beta.demo || !path.startsWith('/api/books?'))) throw new Error('此模式不支援此操作。');
   const version = sessionVersion;
   const response = await fetch(path, {...options, credentials:'same-origin', headers:{
     'ngrok-skip-browser-warning':'1', ...(options.body ? {'Content-Type':'application/json'} : {}), ...options.headers,
@@ -549,8 +550,12 @@ if (beta) {
     }
   };
   $('clearDriveCover').onclick = () => {
+    const uploaded = beta.driveCoverId(editingSnapshot?.cover || coverUrl);
+    if (uploaded &&
+        !confirm('儲存後，這本書會移除目前的封面。圖片檔仍留在 Google Drive 的「閱讀存摺封面」資料夾。要移除封面嗎？')) return;
     $('onlineCoverUrl').value = '';
     $('onlineCoverUrl').onchange();
+    if (uploaded) $('coverMessage').textContent = '儲存後會移除這本書的封面，圖片檔會留在 Google Drive。';
   };
 }
 $('findCover').onclick = () => { coverUrl = coverEndpoint(activeIsbn); previewCover(); };
@@ -893,6 +898,12 @@ async function lookup(raw,fromCamera = false) {
   const key = isbnKey(isbn);
   const matches = records.filter(book => isbnKey(book.isbn) === key);
   if (matches.length) return showDuplicates(isbn,matches);
+  if (beta?.demo) {
+    const sample = isbnKey(beta.demo.isbn) === key;
+    fill(sample ? beta.demo : {isbn});
+    status(sample ? '已帶入示範書目，請確認資料後儲存。' : '這組 ISBN 沒有示範書目，可手動填寫，或試用模擬掃描。');
+    return;
+  }
   const controller = lookupController = new AbortController();
   const timeout = setTimeout(() => controller.abort(),15000);
   status('正在查詢書籍資料…');
@@ -901,6 +912,12 @@ async function lookup(raw,fromCamera = false) {
       headers: {'ngrok-skip-browser-warning': '1'},
       signal:controller.signal,
     });
+    if (beta && response.status === 429) {
+      if (run !== lookupRun) return;
+      fill({isbn});
+      status('書目查詢太頻繁，請稍後重試，或手動新增。');
+      return;
+    }
     if (!response.ok) throw Error();
     const book = await response.json();
     if (run !== lookupRun) return;
@@ -922,7 +939,7 @@ async function lookup(raw,fromCamera = false) {
 $('lookup').addEventListener('submit', e => { e.preventDefault(); lookup($('isbn').value); });
 $('editor').addEventListener('submit', async e => {
   e.preventDefault();
-  if (!databaseConnected) { $('connectionPanel').hidden = false; status('請先連接資料庫，再儲存這筆紀錄。'); return; }
+  if (!databaseConnected) { $('connectionPanel').hidden = false; status(beta ? '請先連接 Google Drive，再儲存這筆紀錄。' : '請先連接資料庫，再儲存這筆紀錄。'); return; }
   if (coverLoading || saving) return;
   const keepGoing = !editingId && e.submitter === $('saveNext');
   const id = editingId;
@@ -1136,7 +1153,7 @@ function renderPriceTotals() {
   }
   for (const id of ['rateNote','shelfRateNote']) {
     $(id).hidden = !missingRates.size;
-    $(id).textContent = missingRates.size ? `${[...missingRates].join('、')} 尚未設定匯率，未計入資產。` : '';
+    $(id).textContent = missingRates.size ? `${[...missingRates].join('、')} 尚未設定匯率，未計入${beta ? '定價總額' : '資產'}。` : '';
   }
 }
 function renderCategoryStats(eligible) {
@@ -1323,7 +1340,10 @@ function openBook(id,position = null) {
   fill(book);
   $('deleteBook').onclick = async () => {
     if (!databaseConnected || saving) return;
-    if (!confirm(beta ? '確定從書單刪除？試算表仍會保留歷史版本。' : '確定刪除這筆閱讀紀錄？')) return;
+    const message = beta?.demo ? '確定移除這筆示範紀錄？' : beta
+      ? '確定從書單移除這本書？舊紀錄和筆記仍會留在 Google 試算表；有檢視權的人仍可看到。已上傳的封面也會保留在 Google Drive。'
+      : '確定刪除這筆閱讀紀錄？';
+    if (!confirm(message)) return;
     const version = sessionVersion;
     saving = true;
     updateSaveButtons();
@@ -1333,7 +1353,7 @@ function openBook(id,position = null) {
       if (version !== sessionVersion) return;
       records = records.filter(item => item.id !== book.id);
       render();
-      finishEntry('已從資料庫刪除閱讀紀錄。');
+      finishEntry(beta?.demo ? '已移除示範紀錄。' : beta ? '已從書單移除。舊紀錄和筆記仍保留在試算表。' : '已從資料庫刪除閱讀紀錄。');
     } catch (error) { if (version === sessionVersion) $('saveError').textContent = error.message; }
     finally { if (version === sessionVersion) { saving = false; updateSaveButtons(); } }
   };
@@ -1362,7 +1382,7 @@ $('export').onclick = () => {
   const quote = v => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
   const csv = '\ufeff' + [keys.join(','), ...records.map(r => keys.map(k => quote(k === 'library' ? (r.library === true ? '是' : '否') : k === 'readers' ? (r.readers || []).join('、') : r[k])).join(','))].join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
-  const a = document.createElement('a'); a.href = url; a.download = 'reading-passbook.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const a = document.createElement('a'); a.href = url; a.download = beta?.demo ? 'reading-passbook-demo.csv' : 'reading-passbook.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 function stopCamera() {
   cameraRun++;
@@ -1445,6 +1465,7 @@ function cameraError(error, stage) {
   return `相機${stage === 'permission' ? '開啟' : stage === 'preview' ? '預覽' : '掃描'}失敗（${error.name || 'UnknownError'}）。請重新整理，或改用 Safari／Chrome 開啟。`;
 }
 $('camera').onclick = async () => {
+  if (beta?.demo) return lookup(beta.demo.isbn);
   if (!globalThis.isSecureContext) { status('手機相機需要 HTTPS。請在電腦執行 python server.py --ngrok（需先設定 ngrok 帳號），或 python server.py --mobile，再用手機開啟終端機顯示的 HTTPS 網址。'); return; }
   if (!navigator.mediaDevices?.getUserMedia) { status('此瀏覽器不支援相機，請改用 Safari 或 Chrome 開啟，或手動輸入 ISBN。'); return; }
   if (scanning) return;

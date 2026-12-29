@@ -339,6 +339,40 @@ const exampleBook = {id: 'book-1', isbn: '9789862942086', title: '爸爸成為�
   reading: '待閱讀', notes: '詳細筆記只在點開後顯示', cover: 'https://example.com/cover.jpg'};
 const contentText = element => element.textContent + element.children.map(contentText).join('');
 
+test('public demo scans, saves and exports sample data without accessing Google, camera or the Worker',async () => {
+  const {createDemo} = await import('./beta/demo.mjs');
+  let download, csv;
+  const ui = setup({betaSetup(window,document) {
+    const createElement = document.createElement;
+    document.createElement = tag => {
+      const element = createElement(tag);
+      if (tag === 'a') element.click = () => { download = element.download; };
+      return element;
+    };
+    return createDemo(window,document);
+  }});
+  ui.context.Blob = Blob;
+  ui.context.URL = {createObjectURL(blob) { csv = blob; return 'blob:demo'; }};
+  await ui.ready;
+  const get = ui.get;
+  assert.equal(get('count').textContent,3);
+  await get('addBook').onclick();
+  await get('camera').onclick();
+  assert.equal(get('title').value,'窗邊的自然課');
+  get('readerMe').checked = true;
+  await get('editor').listeners.submit({preventDefault(){},submitter:get('saveBook')});
+  get('openBookshelf').onclick();
+  assert.match(contentText(get('shelfList')),/窗邊的自然課/);
+  get('export').onclick();
+  assert.equal(download,'reading-passbook-demo.csv');
+  assert.match(await csv.text(),/窗邊的自然課/);
+  assert.equal(ui.counts.fetchCalls,0);
+  assert.equal(ui.counts.mediaCalls,0);
+  const fresh = setup({betaSetup:createDemo});
+  await fresh.ready;
+  assert.equal(fresh.get('count').textContent,3);
+});
+
 test('beta consent, scan/save retry, logout, late refresh and switch account',async () => {
   const {createBeta} = await import('./beta/session.mjs');
   const accounts = {A:[exampleBook],B:[]};

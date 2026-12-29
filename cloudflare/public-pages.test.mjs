@@ -16,25 +16,36 @@ test('public pages work without OAuth and link to the isolated app',async t => {
   const client = '123456-test.apps.googleusercontent.com';
   execFileSync(process.execPath,['scripts/build-beta.mjs'],{cwd,env:{...process.env,BETA_GOOGLE_CLIENT_ID:client}});
   const out = join(cwd,'dist-beta');
-  for (const [path,title] of [['/','閱讀存摺'],['/privacy/','隱私權政策'],['/terms/','服務條款'],['/app/','閱讀存摺']]) {
+  for (const [path,title] of [['/','閱讀存摺'],['/about/','關於與常見問題'],['/privacy/','隱私權政策'],
+    ['/terms/','服務條款'],['/app/','閱讀存摺'],['/demo/','示範書冊']]) {
     const html = await readFile(join(out,path,'index.html'),'utf8');
     assert.ok(html.includes('<title>'+title));
     assert.match(html,/href="\/privacy\/"/);
     assert.match(html,/href="\/terms\/"/);
+    assert.match(html,/href="\/about\/"/);
     assert.match(html,/href="\/"/);
-    for (const [,asset] of html.matchAll(/(?:href|src)="(\/[^"?]*)/g)) {
+    for (const [,asset] of html.matchAll(/(?:href|src)="(\/[^"?#]*)/g)) {
       await access(join(out,asset,asset.endsWith('/') ? 'index.html' : ''));
     }
     if (path === '/app/') {
       assert.ok(html.includes(client));
       assert.match(html,/src="\/start.mjs"/);
       assert.match(html,/id="camera"/);
-      for (const label of ['總資產','我的資產','孩子的資產','實體書 · 定價','電子書 · 定價','圖書館 · 定價']) {
+      assert.match(html,/id="browserNotice"[^>]* hidden/);
+      assert.match(html,/已移除書籍的筆記/);
+      assert.match(html,/href="\/demo\/"/);
+      for (const label of ['書籍定價總額','我的書籍定價','孩子的書籍定價','實體書 · 定價','電子書 · 定價','圖書館 · 定價']) {
         assert.ok(html.includes('<dt>'+label+'</dt>'),label);
       }
+    } else if (path === '/demo/') {
+      assert.match(html,/src="\/start.mjs"/);
+      assert.match(html,/<body[^>]* data-demo>/);
+      assert.match(html,/connect-src 'none'/);
+      assert.doesNotMatch(html,/beta-client|accounts\.google\.com/);
     } else {
       assert.match(html,/href="\/app\/"/);
       assert.doesNotMatch(html,/<script|beta-client|accounts\.google\.com\/gsi/);
+      if (path === '/') assert.match(html,/href="\/demo\/"/);
     }
   }
 });

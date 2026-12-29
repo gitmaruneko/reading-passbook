@@ -206,3 +206,20 @@ test('beta exposes no private routes or D1',async () => {
     assert.equal((await worker.fetch(new Request('https://example.org/api/'+path),{})).status,404);
   }
 });
+
+test('beta rejects excess public lookup requests before contacting book sources',async () => {
+  const keys = [];
+  const env = {BOOK_LOOKUP_LIMIT:{limit:async ({key}) => {
+    keys.push(key);
+    return {success:false};
+  }}};
+  const request = path => new Request('https://example.org'+path,{headers:{'CF-Connecting-IP':'192.0.2.5'}});
+  for (const path of ['/api/book?isbn=9789862342503','/api/books?title=reading']) {
+    const reply = await worker.fetch(request(path),env);
+    assert.equal(reply.status,429);
+    assert.equal(reply.headers.get('Retry-After'),'60');
+    assert.match((await reply.json()).error,/手動新增/);
+  }
+  assert.equal((await worker.fetch(request('/api/book?isbn=invalid'),env)).status,400);
+  assert.deepEqual(keys,['192.0.2.5','192.0.2.5']);
+});

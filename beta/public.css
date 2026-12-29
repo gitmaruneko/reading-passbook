@@ -16,11 +16,15 @@
 .public-page header,.public-links {display:flex;align-items:center;flex-wrap:wrap;gap:6px 24px}
 .public-page header {padding:18px 0;border-bottom:1px solid var(--rule);justify-content:space-between}
 .public-page .brand {font:bold 26px var(--serif);letter-spacing:.08em;text-decoration:none;color:var(--ink)}
-.brand:before {content:"";display:inline-block;width:6px;height:24px;background:var(--brick);box-shadow:10px -3px #aa4e33;transform:skew(-9deg);margin:0 23px 0 4px;vertical-align:middle}
+.public-page .brand {display:inline-flex;align-items:center;gap:10px}
+.brand img {object-fit:contain}
 .public-links {padding:22px 0 36px;border-top:1px solid var(--rule);font-size:15px}
 .passbook .public-links {width:var(--app-width);margin:32px auto 0;border-color:var(--journal-rule)}
 .passbook .public-links a {color:var(--ink);text-decoration-color:var(--journal-accent)}
 .public-notice {margin:12px 0;font-size:15px}
+.sheet-notice {width:min(18rem,72vw);margin:4px 16px;padding:6px 0;font-size:14px;line-height:1.55}
+.demo-notice {width:var(--app-width);margin:12px auto;padding:12px 16px;background:#efe3d0;border-radius:6px;font-size:15px}
+.sheet-notice a,.demo-notice a {color:var(--brick);text-underline-offset:.25em}
 .public-links a {padding:6px 0}
 .public-page h1,.public-page h2 {font-family:var(--serif);line-height:1.35;letter-spacing:.04em;text-wrap:balance}
 .public-page h1 {font-size:clamp(36px,5vw,60px);margin:0}
@@ -29,6 +33,8 @@
 .welcome p {max-width:26em}
 .public-page .start {display:inline-flex;align-items:center;gap:28px;margin-top:10px;padding:10px 22px;border-radius:6px;color:white;background:var(--brick);text-decoration:none;font-weight:600}
 .public-page .start:hover {background:#79301d}
+.demo-link {display:inline-block;margin:10px 0 0 16px;font-weight:600}
+.welcome .account-note {margin:12px 0 0;color:#6b5947;font-size:15px}
 .sample {position:relative;padding:38px 6% 0 0}
 .sample .sprig {position:absolute;width:62%;top:0;right:0;z-index:1;transform:rotate(8deg)}
 .paper {background:#fffdf6;border:1px solid #d9c9b3;padding:28px 8% 18px;transform:rotate(-3deg);box-shadow:4px 6px #e7d9c5,6px 8px #cabba5,10px 18px 32px #6043231a}
@@ -46,6 +52,9 @@
 .public-page article h1 {font-size:clamp(32px,5vw,50px)}
 .public-page article h2 {margin-top:1.65em;color:var(--brick)}
 .public-page article ul {padding-left:1.3em}
+.public-page article details {padding:12px 0;border-bottom:1px solid var(--rule)}
+.public-page article summary {cursor:pointer;font-weight:600}
+.public-page article details p {margin:8px 0 0}
 .public-page li {margin-bottom:.85em}
 @media(max-width:760px) {
   .public-page {font-size:16px}

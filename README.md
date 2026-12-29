@@ -15,7 +15,7 @@
 
 ### 本機與部署（PowerShell）
 
-只需要開發者設定公開的 Web Client ID。它在建置時寫入 `dist-beta/index.html`，變更後要重建。不要填 Client Secret、API Key 或存取權杖。朋友不需提供試算表 ID 或在 App 輸入 Google 密碼。
+只需要開發者設定公開的 Web Client ID。它在建置時寫入 `dist-beta/app/index.html`，變更後要重建。不要填 Client Secret、API Key 或存取權杖。朋友不需提供試算表 ID 或在 App 輸入 Google 密碼。
 
 ```powershell
 npm.cmd ci
@@ -54,7 +54,7 @@ npm.cmd run beta:deploy
 
 ### 開放自行加入
 
-公開版建置後可在本機查看 [首頁](http://localhost:8788/)、[隱私權政策](http://localhost:8788/privacy/)、[服務條款](http://localhost:8788/terms/) 及 [App](http://localhost:8788/app/)。前三頁不需登入或載入 Google 授權工具。原有掃書介面位於 `/app/`。部署前核對支援信箱、政策內容、更新日期與 Cloudflare 實際日誌保存設定。
+公開版建置後可在本機查看 [首頁](http://localhost:8788/)、[示範書冊](http://localhost:8788/demo/)、[關於與常見問題](http://localhost:8788/about/)、[隱私權政策](http://localhost:8788/privacy/)、[服務條款](http://localhost:8788/terms/) 及 [App](http://localhost:8788/app/)。Google 授權從 `/app/` 開始。部署前核對支援信箱、政策內容、更新日期與 Cloudflare 實際日誌保存設定。
 
 正式發布前先選定可在 Google Search Console 驗證擁有權的公開網域。不要假設共用的 `workers.dev` 網域能通過驗證，必要時在公開版 Worker 使用自己的獨立子網域。下表以示例網址說明，請將主機名稱換成實際公開網址，勿填 localhost、示例或私人站網址。
 

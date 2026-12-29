@@ -86,12 +86,17 @@ export function createBeta(window,document,connect = createStore) {
   async function start(ui) {
     hooks = ui;
     $('connectionPanel').hidden = $('googleLogin').hidden = false;
-    $('connectionHint').textContent = '用 Google 帳號直接開始，無需另行註冊。首次連接時，確認後會在你的 Google Drive 建立私人試算表。請在 App 編輯，試算表可查看及匯出歷史版本。';
+    $('connectionHint').textContent = '用 Google 帳號直接開始，無需另行註冊。首次連接時，確認後會在你的 Google Drive 建立私人試算表。';
+    $('browserNotice').hidden = !/FBAN|FBAV|FB_IAB|Instagram|Barcelona|Threads/i.test(window.navigator?.userAgent || '');
     $('googleButton').hidden = true;
     $('logout').textContent = '登出閱讀存摺／切換帳號';
     $('logout').onclick = () => reset('已登出閱讀存摺，可重新選擇 Google 帳號。');
     $('backup').textContent = '開啟我的試算表';
-    $('backup').onclick = () => { if (store) window.open(store.url,'_blank','noopener,noreferrer'); };
+    $('backup').onclick = () => {
+      if (store && window.confirm('原始試算表包含歷史紀錄和已移除書籍的筆記。分享試算表時，有檢視權的人也能看到這些內容。\n\n要開啟原始試算表嗎？')) {
+        window.open(store.url,'_blank','noopener,noreferrer');
+      }
+    };
     $('importBackup').hidden = $('findCover').hidden = true;
     $('importBackup').onclick = null;
     const button = $('retryGoogle');

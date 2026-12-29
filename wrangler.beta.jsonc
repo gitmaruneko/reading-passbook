@@ -4,6 +4,11 @@
   "main": "cloudflare/beta.mjs",
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
+  "ratelimits": [{
+    "name": "BOOK_LOOKUP_LIMIT",
+    "namespace_id": "20261229",
+    "simple": {"limit": 90, "period": 60}
+  }],
   "assets": {
     "directory": "./dist-beta",
     "binding": "ASSETS",
