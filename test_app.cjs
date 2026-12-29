@@ -1282,7 +1282,7 @@ test('library marker keeps list price in family, reader, category and format tot
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 350');
 });
 
-test('a library ebook retains both flags and only its loan subtotal includes its price', async () => {
+test('a library ebook retains both flags and the ebook subtotal prefers a non-loan price for the same edition', async () => {
   const ui = setup({initialRemoteRecords:[{...exampleBook,format:'電子書',origin:'自購',price:'250'}]});
   await ui.ready;
   ui.get('manualMode').onclick();
@@ -1444,6 +1444,7 @@ test('family totals use edition identity, combined filters retain matching histo
   await ui.ready;
   assert.equal(ui.get('priceTotal').textContent,'NT$ 550');
   assert.equal(ui.get('physicalTotal').textContent,'2 本 · NT$ 370');
+  assert.equal(ui.get('digitalTotal').textContent,'1 本 · NT$ 180');
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
   ui.get('list').children[0].children[0].onclick();
   assert.doesNotMatch(contentText(ui.get('bookDialog')),/實付金額|280/);
@@ -1460,7 +1461,7 @@ test('family totals use edition identity, combined filters retain matching histo
   }
   ui.get('categoryStats').children[0].children.find(b=>b.textContent.startsWith('故事')).onclick();
   assert.equal(ui.get('shelfList').children.length,1);
-  assert.equal(ui.get('digitalTotal').textContent,'1 本 · NT$ 0');
+  assert.equal(ui.get('digitalTotal').textContent,'1 本 · NT$ 180');
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
   ui.get('clearShelfFilters').onclick();
   assert.equal(ui.get('shelfList').children.length,4);

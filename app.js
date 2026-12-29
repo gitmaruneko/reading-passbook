@@ -1130,10 +1130,12 @@ function breakdown(books) {
     ['digitalTotal',books.filter(b => b.format === '電子書')],
     ['loanTotal',books.filter(b => originOf(b) === '圖書館')],
   ]) {
+    if (id === 'digitalTotal') {
+      // Keep the non-loan price when the same edition is also in the library records.
+      subset.sort((a,b) => Number(originOf(a) === '圖書館') - Number(originOf(b) === '圖書館'));
+    }
     const items = editions(subset);
-    // Count every ebook, but deduplicate prices only among non-loans for this subtotal.
-    const priced = id === 'digitalTotal' ? editions(subset.filter(b => originOf(b) !== '圖書館')) : items;
-    $(id).textContent = items.length + ' 本 · ' + money(priced.reduce((sum,b) => sum + priceInCents(b),0));
+    $(id).textContent = items.length + ' 本 · ' + money(items.reduce((sum,b) => sum + priceInCents(b),0));
   }
   $('penTotal').textContent = editions(books.filter(b => b.pen)).length + ' 本';
 }
