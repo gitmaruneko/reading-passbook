@@ -21,7 +21,7 @@ const entry = /<script src="\/app\.js[^"]*"><\/script>/;
 if (!entry.test(html)) throw new Error('找不到 App 入口');
 const footer = `<footer class="public-links">
   <a href="/">閱讀存摺首頁</a><a href="/about/">關於與常見問題</a><a href="/privacy/">隱私權政策</a><a href="/terms/">服務條款</a>
-  <a href="mailto:socialmaruneko@gmail.com">聯絡我們</a>
+  <a href="mailto:yuban.studio@gmail.com">聯絡我們</a>
 </footer>`;
 const dataNotice = '從書單移除書籍後，舊紀錄與筆記仍留在 Google 試算表，能檢視原始試算表的人也看得到。移除已上傳的封面後，圖片檔仍留在 Google Drive。';
 const readerNote = '書籍定價總額按書籍版本計算。共同閱讀會同時計入「我」和「孩子」的冊數、定價與分類。';
