@@ -4,6 +4,8 @@
   "main": "cloudflare/beta.mjs",
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
+  "preview_urls": true,
+  "routes": [{ "pattern": "reading-passbook.yubanstudio.com", "custom_domain": true }],
   "ratelimits": [{
     "name": "BOOK_LOOKUP_LIMIT",
     "namespace_id": "20261229",

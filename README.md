@@ -4,6 +4,8 @@
 
 ## Google 試算表公開版（使用 Google 帳號自行加入）
 
+[正式網站](https://reading-passbook.yubanstudio.com/) · [開啟 App](https://reading-passbook.yubanstudio.com/app/) · [備用網址](https://reading-passbook-public.yubanstudio.workers.dev/)
+
 公開版使用 `wrangler.beta.jsonc`、`dist-beta/` 和 `beta:deploy`，資料由使用者的 Google 試算表儲存。私人版使用 `wrangler.jsonc`、`dist/` 和 `cloud:deploy`，資料存放在 Cloudflare D1。
 
 ### Google Cloud 與網址
@@ -11,7 +13,7 @@
 1. 建立獨立的 Google Cloud 專案，啟用 **Google Drive API** 和 **Google Sheets API**。保留這個專案，換專案可能看不到原先 App 建立的檔案及私有標記。
 2. 在 Google Auth Platform 的 Branding 填寫 App 名稱「閱讀存摺」、支援信箱與開發者聯絡方式。Audience 選 External。公開加入時依下方「開放自行加入」設定 In production，無須逐一加入 Test users。若目前仍為 Testing，只能由測試名單中的帳號授權。
 3. 在 Data Access 只加入 [drive.file](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)（`https://www.googleapis.com/auth/drive.file`）。App 使用 [Google Identity Services 短效權杖](https://developers.google.com/identity/oauth2/web/guides/use-token-model)。使用者點按連接後選帳號授權，沒有另建網站登入工作階段，也不要求 openid、email、整個 Drive 或所有試算表。Google 登入的 ID token 不能用來讀寫檔案。
-4. 在 Clients 新建 **Web application** OAuth 用戶端。依 [Google 網站來源設定](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid) 加入 `http://localhost`、`http://localhost:8788` 與 `https://reading-passbook-public.<你的 workers.dev 子網域>.workers.dev`，只填來源，不含路徑、查詢字串或結尾斜線。請用 Cloudflare 帳戶實際的子網域，部署後再核對。此流程用彈出視窗，無需架設回呼端點。不要加入私人版網址或複製私人版 OAuth、Cookie、密鑰、D1、路由或環境檔。
+4. 網域遷移請編輯既有公開版 **Web application** OAuth 用戶端，依下表新增正式來源並保留備用來源。本機開發可另外保留 `http://localhost` 與 `http://localhost:8788`。來源值不含路徑、查詢字串或結尾斜線。此流程透過彈出視窗將短效權杖交給 JavaScript callback。
 
 ### 本機與部署（PowerShell）
 
@@ -27,7 +29,7 @@ npm.cmd run beta:build
 npx.cmd wrangler deploy --dry-run --config wrangler.beta.jsonc
 ```
 
-確認打包目錄是 `dist-beta`、只綁定 ASSETS，並在 Cloudflare 確認 `reading-passbook-public` 未被其他服務使用、沒有既有正式路由或密鑰。準備上線時才在同一個 PowerShell 視窗執行以下命令。
+確認打包目錄為 `dist-beta`，Worker 綁定為 `ASSETS` 和 `BOOK_LOOKUP_LIMIT`。公開版 Custom Domain 定義在 `wrangler.beta.jsonc`，並開啟 `workers_dev` 以保留備用網址。請使用正式公開版現有的 Web Client ID 建置，再執行以下部署命令。
 
 ```powershell
 npx.cmd wrangler login
@@ -35,7 +37,7 @@ npx.cmd wrangler whoami
 npm.cmd run beta:deploy
 ```
 
-只分享 reading-passbook-public 的 HTTPS 網址。手機相機請用 HTTPS。Testing 限制誰能授權，靜態頁面與書目查詢端點仍可被知道網址的人使用。請留意查詢額度。
+對外分享正式網站的 HTTPS 網址。手機相機請用 HTTPS，首次在新網域掃描時，瀏覽器可能重新要求相機權限。Testing 限制誰能授權，靜態頁面與書目查詢端點仍可被知道網址的人使用。請留意查詢額度。
 
 ### 資料、隱私與併發限制
 
@@ -56,15 +58,18 @@ npm.cmd run beta:deploy
 
 公開版建置後可在本機查看 [首頁](http://localhost:8788/)、[示範書冊](http://localhost:8788/demo/)、[關於與常見問題](http://localhost:8788/about/)、[隱私權政策](http://localhost:8788/privacy/)、[服務條款](http://localhost:8788/terms/) 及 [App](http://localhost:8788/app/)。Google 授權從 `/app/` 開始。部署前核對支援信箱、政策內容、更新日期與 Cloudflare 實際日誌保存設定。
 
-正式發布前先選定可在 Google Search Console 驗證擁有權的公開網域。不要假設共用的 `workers.dev` 網域能通過驗證，必要時在公開版 Worker 使用自己的獨立子網域。下表以示例網址說明，請將主機名稱換成實際公開網址，勿填 localhost、示例或私人站網址。
+在原公開版 Google Cloud 專案中使用以下設定。如果 Google 要求驗證網域所有權，請在 Google Search Console 新增 `yubanstudio.com` 的「網域」資源，再將 Google 提供的 TXT 記錄加到 Cloudflare DNS。
 
-| Google Auth Platform 欄位 | 公開版填法示例 |
+| Google Auth Platform 欄位 | 公開版設定 |
 | --- | --- |
-| Branding → 應用程式首頁 | `https://books.example.com/` |
-| Branding → 應用程式隱私權政策連結 | `https://books.example.com/privacy/` |
-| Branding → 應用程式服務條款連結 | `https://books.example.com/terms/` |
-| Branding → 授權網域 | `example.com`（已驗證的可註冊主網域） |
-| Clients → 已授權的 JavaScript 來源 | `https://books.example.com`（不含斜線或路徑） |
+| Branding → 應用程式首頁 | `https://reading-passbook.yubanstudio.com/` |
+| Branding → 應用程式隱私權政策連結 | `https://reading-passbook.yubanstudio.com/privacy/` |
+| Branding → 應用程式服務條款連結 | `https://reading-passbook.yubanstudio.com/terms/` |
+| Branding → 授權網域 | 新增 `yubanstudio.com`。保留既有授權網域。 |
+| Clients → 已授權的 JavaScript 來源 | 新增 `https://reading-passbook.yubanstudio.com`。保留 `https://reading-passbook-public.yubanstudio.workers.dev`。 |
+| Clients → 已授權的重新導向 URI | 公開版使用彈出視窗，無須新增。 |
+
+在新舊網址使用同一個 Google 帳號連接，從「資料管理 → 開啟我的試算表」核對是否指向同一份檔案。若意外出現建立試算表的提示，先取消並檢查使用的 Google 帳號及 OAuth 專案。兩個網址的瀏覽器寫入鎖各自獨立，請避免同時編輯同一本書或同時初次連接。
 
 請從無痕視窗檢查公開連結與導覽，在 [Branding](https://console.cloud.google.com/auth/branding) 填妥以上資料，依 [Google 品牌規定](https://support.google.com/cloud/answer/15549049) 完成網域及品牌驗證。若 Google 提供驗證步驟，請依控制台指示處理。
 
