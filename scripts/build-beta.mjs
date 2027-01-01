@@ -62,8 +62,9 @@ const app = html
   .replace('總資產','書籍定價總額')
   .replaceAll('我的資產','我的書籍定價')
   .replaceAll('孩子的資產','孩子的書籍定價')
+  .replace('匯出書目 CSV','匯出全部書目 CSV')
   .replace('<p class="rate-note muted" id="rateNote"', `<p class="rate-note muted" id="readerTotalsNote" hidden>${readerNote}</p><p class="rate-note muted" id="rateNote"`)
-  .replace('<p class="rate-note muted" id="shelfRateNote"', `<p class="rate-note muted">${readerNote}</p><p class="rate-note muted" id="shelfRateNote"`)
+  .replace('<p class="rate-note muted" id="shelfRateNote"', `<p class="rate-note muted" id="shelfReaderTotalsNote">${readerNote}</p><p class="rate-note muted" id="shelfRateNote"`)
   .replace('id="journalLedger"','id="journalLedger" hidden')
   .replace('id="recentBooks"','id="recentBooks" hidden')
   .replace('id="tools"','id="tools" hidden');

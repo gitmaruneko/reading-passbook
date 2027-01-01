@@ -3,6 +3,7 @@ const driveUpload = 'https://www.googleapis.com/upload/drive/v3/files';
 const sheets = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const mimeType = 'application/vnd.google-apps.spreadsheet';
 const marker = 'readingPassbookBeta';
+const readingMode = 'readingPassbookMode';
 const columns = 'id revision action title isbn authors publisher date price currency reading finishedDate readers adultCategory childCategory adultCategoryAt childCategoryAt origin format platform pen notes cover source source_url'.split(' ');
 const range = 'A:Y';
 const invalid = '試算表格式或版本不完整，請檢查標題列與資料或還原版本。';
@@ -68,7 +69,7 @@ function decode(values) {
 
 export function createStore(token,expiresIn,fetcher = fetch) {
   const deadline = Date.now() + Number(expiresIn)*1000;
-  let fileId = '', busy = false;
+  let fileId = '', busy = false, familyMode = true;
   const coverUploads = new WeakMap();
   const controller = new AbortController();
   function close() {
@@ -178,7 +179,7 @@ export function createStore(token,expiresIn,fetcher = fetch) {
   async function find() {
     const params = new URLSearchParams({
       q:"'me' in owners and appProperties has { key='"+marker+"' and value='v1' }",
-      spaces:'drive',fields:'nextPageToken,incompleteSearch,files(id,trashed,mimeType)'
+      spaces:'drive',fields:'nextPageToken,incompleteSearch,files(id,trashed,mimeType,appProperties)'
     });
     const files = [];
     do {
@@ -192,6 +193,8 @@ export function createStore(token,expiresIn,fetcher = fetch) {
     if (active.length > 1) fail('找到多份閱讀存摺，請先在 Drive 核對並只保留一份。');
     if (!active.length && files.length) fail(missing);
     if (active.length && (active[0].mimeType !== mimeType || !active[0].id)) fail(invalid);
+    // Missing preference means an existing pre-feature book.
+    familyMode = active[0]?.appProperties?.[readingMode] !== 'personal';
     return active[0]?.id;
   }
   function values() {
@@ -229,7 +232,7 @@ export function createStore(token,expiresIn,fetcher = fetch) {
       if (!confirmCreate(missing+' 若是第一次使用，是否建立新的私人試算表？')) fail('已取消建立，未變更 Drive。');
       fileId = await find();
       if (!fileId) {
-        const file = await request(drive,'POST',{name:'閱讀存摺',mimeType,appProperties:{[marker]:'v1'}});
+        const file = await request(drive,'POST',{name:'閱讀存摺',mimeType,appProperties:{[marker]:'v1',[readingMode]:'personal'}});
         fileId = file.id;
         await request(values()+'A1:Y1?valueInputOption=RAW','PUT',{values:[columns]});
         if (await find() !== fileId) fail('Drive 尚未確認新檔案，請稍後重新連接。');
@@ -239,6 +242,15 @@ export function createStore(token,expiresIn,fetcher = fetch) {
   }
   async function load(confirmRepair) {
     return [...(await read(confirmRepair)).values()].filter(book => book.action === 'save').reverse();
+  }
+  async function setFamilyMode(enabled) {
+    if (typeof enabled !== 'boolean') fail('閱讀模式設定無效。');
+    if (!fileId || await find() !== fileId) fail(missing);
+    const value = enabled ? 'family' : 'personal';
+    const updated = await request(drive+'/'+encodeURIComponent(fileId)+'?fields=id,appProperties','PATCH',{appProperties:{[readingMode]:value}});
+    if (updated.id !== fileId || updated.appProperties?.[readingMode] !== value || updated.appProperties?.[marker] !== 'v1') fail('無法確認閱讀模式設定，請重新載入後再試。');
+    familyMode = enabled;
+    return familyMode;
   }
   async function change(book,original,remove = false,photo) {
     const latest = (await read()).get(book.id);
@@ -272,7 +284,12 @@ export function createStore(token,expiresIn,fetcher = fetch) {
         ? navigator.locks.request('reading-passbook-beta',{signal:controller.signal},fn) : fn());
     } finally { busy = false; }
   }
-  return {close,readCover,open:confirm => exclusive(() => open(confirm)),load:() => exclusive(() => load()),
+  return {close,readCover,open:confirm => exclusive(() => open(confirm)),load:() => exclusive(async () => {
+      if (!fileId || await find() !== fileId) fail(missing,true);
+      return load();
+    }),
+    setFamilyMode:enabled => exclusive(() => setFamilyMode(enabled)),
+    get familyMode() { return familyMode; },
     save:(book,original,photo) => exclusive(() => change(book,original,false,photo)),
     remove:book => exclusive(() => change(book,book,true)),
     get url() { return 'https://docs.google.com/spreadsheets/d/'+encodeURIComponent(fileId)+'/edit'; }};

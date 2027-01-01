@@ -12,6 +12,13 @@ function google() {
     const data = body && JSON.parse(body);
     if (mock.status) return Response.json({error:{errors:[{reason:mock.reason}]}},{status:mock.status});
     if (url.startsWith('https://www.googleapis.com/drive/v3/files')) {
+      if (method === 'PATCH') {
+        assert.equal(new URL(url).pathname,'/drive/v3/files/private');
+        assert.deepEqual(Object.keys(data),['appProperties']);
+        assert.deepEqual(Object.keys(data.appProperties),['readingPassbookMode']);
+        Object.assign(files[0].appProperties,data.appProperties);
+        return Response.json(files[0]);
+      }
       if (method === 'GET') {
         assert.match(new URL(url).searchParams.get('q'),/'me' in owners and appProperties/);
         return Response.json({files});
@@ -135,6 +142,8 @@ test('cancel, trash, ambiguity, malformed data, simultaneous edits and API error
   g.files[0].trashed = false;
   g.files.push({...g.files[0],id:'copy'});
   await assert.rejects(g.device().open(assert.fail),/多份/);
+  await assert.rejects(a.load(),/多份/);
+  g.files.pop();
   await a.save(book);
   const fork = [...g.rows[1]];
   fork[3] = '衝突版本';
@@ -222,4 +231,31 @@ test('beta rejects excess public lookup requests before contacting book sources'
   }
   assert.equal((await worker.fetch(request('/api/book?isbn=invalid'),env)).status,400);
   assert.deepEqual(keys,['192.0.2.5','192.0.2.5']);
+});
+
+test('reading mode is private file metadata, new users default personal and old users retain family',async () => {
+  const g = google(), a = g.device(), b = g.device();
+  await a.open(() => true);
+  assert.equal(a.familyMode,false);
+  assert.equal(g.files[0].appProperties.readingPassbookMode,'personal');
+  const saved = await a.save(book);
+  const rowsBefore = JSON.stringify(g.rows);
+  await b.open(assert.fail);
+  assert.equal(b.familyMode,false);
+  await a.setFamilyMode(true);
+  assert.equal(g.files[0].appProperties.readingPassbookBeta,'v1');
+  assert.deepEqual(await b.load(),[saved]);
+  assert.equal(b.familyMode,true);
+  await b.setFamilyMode(false);
+  assert.equal(JSON.stringify(g.rows),rowsBefore);
+  await a.load();
+  assert.equal(a.familyMode,false);
+  delete g.files[0].appProperties.readingPassbookMode;
+  const legacy = g.device();
+  assert.deepEqual(await legacy.open(assert.fail),[saved]);
+  assert.equal(legacy.familyMode,true);
+  assert.equal(JSON.stringify(g.rows),rowsBefore);
+  g.status = 503;
+  await assert.rejects(legacy.setFamilyMode(false));
+  assert.equal(legacy.familyMode,true);
 });

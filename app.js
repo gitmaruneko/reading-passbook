@@ -90,6 +90,69 @@ function updateSaveButtons() {
   for (const name of ['isbn','title','manual']) $(name+'Mode').disabled = saving;
 }
 let mode = 'isbn', preferenceKey = '', preferences = {};
+let familyMode = true, settingMode = false;
+function ownRecord(book) {
+  return !book.readers?.length || book.readers.includes('我');
+}
+function visibleRecords() {
+  return familyMode ? records : records.filter(ownRecord);
+}
+function applyReadingMode(enabled) {
+  const previous = familyMode;
+  familyMode = enabled !== false;
+  for (const id of ['myLedger','childLedger','readerTotals','readerMeLabel','readerChildLabel','childCategorySelect','readerHint']) $(id).hidden = !familyMode;
+  for (const id of ['readerTotalsNote','shelfReaderTotalsNote']) {
+    const note = $(id);
+    if (note && beta) note.hidden = !familyMode || !databaseConnected;
+  }
+  $('readerLegend').textContent = familyMode ? '閱讀者（可複選）' : '書籍分類';
+  $('adultCategoryLabel').textContent = familyMode ? '成人分類' : '書籍分類';
+  $('adultCategorySelect').setAttribute('aria-label',familyMode ? '我的分類' : '書籍分類');
+  $('notes').placeholder = familyMode ? '寫下心得或孩子的反應' : '寫下閱讀心得';
+  $('readingSettings').hidden = !beta?.setFamilyMode || !databaseConnected;
+  if (previous !== familyMode) {
+    shelfFilters.readers = [];
+    shelfFilters.topic = null;
+    $('filterTopic').value = '';
+    // Never carry the last child's reader selection into personal-mode entries.
+    if (!familyMode) preferences = {...preferences,readers:['我']};
+  }
+  renderTopicOptions();
+}
+$('readingSettings').onclick = () => {
+  if (!databaseConnected || settingMode || saving || $('refreshRecords').disabled) return;
+  if (!$('entryPanel').hidden || $('bookDialog').open) {
+    collectionStatus('請先完成或關閉書籍編輯，再調整閱讀模式。');
+    return;
+  }
+  $('familyMode').checked = familyMode;
+  $('readingSettingsError').textContent = '';
+  $('readingSettingsDialog').showModal();
+};
+$('cancelReadingSettings').onclick = () => { if (!settingMode) $('readingSettingsDialog').close(); };
+$('readingSettingsDialog').addEventListener('cancel',event => { if (settingMode) event.preventDefault(); });
+$('saveReadingSettings').onclick = async () => {
+  if (!databaseConnected || settingMode || !beta?.setFamilyMode) return;
+  const enabled = $('familyMode').checked;
+  if (enabled === familyMode) { $('readingSettingsDialog').close(); return; }
+  const version = sessionVersion;
+  settingMode = true;
+  for (const id of ['saveReadingSettings','cancelReadingSettings','familyMode']) $(id).disabled = true;
+  $('readingSettingsError').textContent = '';
+  try {
+    const confirmed = await beta.setFamilyMode(enabled);
+    if (version !== sessionVersion) return;
+    if (confirmed !== enabled) throw new Error('無法確認設定，請重新載入。');
+    applyReadingMode(enabled);
+    render();
+    $('readingSettingsDialog').close();
+    collectionStatus(enabled ? '已啟用孩子的閱讀紀錄。' : '已切換為個人模式，孩子的紀錄仍保留。');
+  } catch (error) { if (version === sessionVersion) $('readingSettingsError').textContent = error.message; }
+  finally {
+    settingMode = false;
+    for (const id of ['saveReadingSettings','cancelReadingSettings','familyMode']) $(id).disabled = false;
+  }
+};
 function selectMode(next) {
   mode = next;
   for (const name of ['isbn','title','manual']) $(name+'Mode').setAttribute('aria-pressed',String(name === mode));
@@ -214,6 +277,7 @@ function closeEntry() {
 }
 $('closeEntry').onclick = closeEntry;
 $('addBook').onclick = () => {
+  if (beta && $('refreshRecords').disabled) return;
   if (!$('entryPanel').hidden) return closeEntry();
   showScanner();
   setEntryOpen(true);
@@ -256,6 +320,7 @@ function connectionStatus(message) {
 function clearLibrary() {
   if (beta) {
     preferences = {};
+    $('readingSettingsDialog').close();
     draftId = editingSnapshot = null;
     activeSource = activeSourceUrl = initialPrice = '';
     saving = false;
@@ -274,6 +339,7 @@ function clearLibrary() {
   lookupRun++;
   lookupController?.abort();
   databaseConnected = false;
+  applyReadingMode(true);
   records = [];
   $('shelfSearch').value = '';
   $('readingYear').value = taiwanToday().slice(0,4);
@@ -317,7 +383,11 @@ async function api(path, options = {}, raw = false) {
   return raw ? response : response.json();
 }
 async function loadLibrary() {
-  if (beta && (!databaseConnected || saving)) return false;
+  if (beta && (!databaseConnected || saving || settingMode)) return false;
+  if (beta && (!$('entryPanel').hidden || $('bookDialog').open)) {
+    collectionStatus('請先完成或關閉書籍編輯，再重新載入。');
+    return false;
+  }
   const version = sessionVersion;
   $('refreshRecords').disabled = true;
   try {
@@ -325,6 +395,7 @@ async function loadLibrary() {
       const books = await beta.load();
       if (version !== sessionVersion) return false;
       records = books;
+      applyReadingMode(beta.familyMode);
       render();
       connectionStatus('已重新載入書單。');
       return true;
@@ -425,9 +496,10 @@ $('logout').onclick = async () => {
 async function initializeLibrary() {
   if (beta) return beta.start({
     clear:clearLibrary, status:connectionStatus, script:loadGoogleScript,
-    show(books) {
+    show(books,enabled) {
       records = books;
       databaseConnected = true;
+      applyReadingMode(enabled);
       $('logout').hidden = false;
       $('connectionPanel').hidden = true;
       connectionStatus('');
@@ -742,8 +814,8 @@ function applyOptions(options) {
   $('library').checked = Boolean(editingId && originOf(options) === '圖書館');
   $('pen').checked = options.pen === true;
   $('platform').value = options.platform || '';
-  $('readerMe').checked = (options.readers || []).includes('我');
-  $('readerChild').checked = (options.readers || []).includes('孩子');
+  $('readerMe').checked = !familyMode || (options.readers || []).includes('我');
+  $('readerChild').checked = familyMode && (options.readers || []).includes('孩子');
   updateOptions();
 }
 function rememberOptions(options) {
@@ -849,7 +921,7 @@ function showDuplicates(isbn,matches) {
     title.textContent = book.title;
     const detail = document.createElement('p');
     detail.className = 'muted';
-    detail.textContent = `${book.format || '實體書'} · 閱讀者：${(book.readers || []).join('、') || '未指定'}`;
+    detail.textContent = (book.format || '實體書') + (familyMode ? ` · 閱讀者：${(book.readers || []).join('、') || '未指定'}` : '');
     const view = document.createElement('button');
     view.type = 'button';
     view.textContent = '查看原有紀錄';
@@ -870,7 +942,7 @@ function showDuplicates(isbn,matches) {
       if (saved) { copy[key] = saved[key]; copy[at] = saved[at]; }
     }
     fill(copy);
-    status('已帶入書目，請選擇閱讀者並確認資料。儲存後會新增一筆紀錄。');
+    status(familyMode ? '已帶入書目，請選擇閱讀者並確認資料。儲存後會新增一筆紀錄。' : '已帶入書目，請確認資料。儲存後會新增一筆紀錄。');
   };
   status('');
   dialog.showModal();
@@ -896,7 +968,7 @@ async function lookup(raw,fromCamera = false) {
     if (run !== lookupRun) return;
   }
   const key = isbnKey(isbn);
-  const matches = records.filter(book => isbnKey(book.isbn) === key);
+  const matches = visibleRecords().filter(book => isbnKey(book.isbn) === key);
   if (matches.length) return showDuplicates(isbn,matches);
   if (beta?.demo) {
     const sample = isbnKey(beta.demo.isbn) === key;
@@ -974,7 +1046,9 @@ $('editor').addEventListener('submit', async e => {
   book.format = $('ebook').checked ? '電子書' : '實體書';
   book.platform = book.format === '電子書' ? $('platform').value : '';
   book.pen = book.format === '實體書' && $('pen').checked;
-  book.readers = [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean);
+  book.readers = familyMode
+    ? [$('readerMe').checked ? '我' : '',$('readerChild').checked ? '孩子' : ''].filter(Boolean)
+    : original?.readers?.length ? [...original.readers] : ['我'];
   if (original) {
     // Preserve the retired book type only when editing an existing record.
     if (original.category) book.category = original.category;
@@ -991,6 +1065,11 @@ $('editor').addEventListener('submit', async e => {
   }
   if (original?.reading && pending === unfinished(original) && !book.finishedDate) book.reading = original.reading;
   for (const {reader,key} of classifications) {
+    if (!familyMode && reader === '孩子') {
+      book[key] = original?.[key] || '';
+      book[key+'At'] = original?.[key+'At'] || 0;
+      continue;
+    }
     book[key] = book.readers.includes(reader)
       ? categoryInputs[key].find(input => input.checked)?.value || ''
       : original?.[key] || '';
@@ -1066,9 +1145,10 @@ function bookRow(book, journal = false) {
     date.title = '出版日：' + date.textContent;
     const readers = document.createElement('span'); readers.className = 'book-readers'; readers.textContent = (book.readers || []).join('、') || '未指定';
     readers.title = '閱讀者：' + readers.textContent;
+    readers.hidden = !familyMode;
     const price = document.createElement('span'); price.className = 'book-price'; price.textContent = priceLabel(book);
     price.title = price.textContent;
-    button.setAttribute('aria-label', `查看 ${description} 詳細資料，出版日 ${date.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
+    button.setAttribute('aria-label', `查看 ${description} 詳細資料，出版日 ${date.textContent}${familyMode ? '，閱讀者 '+readers.textContent : ''}，${price.textContent}`);
     button.append(thumbnail(book),title,date,readers,price);
     if (journal) {
       if (!book.readers?.length) readers.hidden = true;
@@ -1078,7 +1158,7 @@ function bookRow(book, journal = false) {
         book.format === '電子書' ? book.platform || '電子書' : book.pen ? '點讀書' : ''].filter(Boolean).join(' · ');
       origin.title = origin.textContent;
       button.append(origin);
-      button.setAttribute('aria-label', `查看 ${description} 詳細資料，來源 ${origin.textContent}，閱讀者 ${readers.textContent}，${price.textContent}`);
+      button.setAttribute('aria-label', `查看 ${description} 詳細資料，來源 ${origin.textContent}${familyMode ? '，閱讀者 '+readers.textContent : ''}，${price.textContent}`);
     }
     button.value = book.id;
     button.onclick = () => openBook(book.id,{
@@ -1089,11 +1169,12 @@ function bookRow(book, journal = false) {
     row.append(button); return row;
 }
 function render() {
-  $('count').textContent = records.length;
+  const books = visibleRecords();
+  $('count').textContent = books.length;
   renderPriceTotals();
   const list = $('list'); list.replaceChildren();
-  if (!records.length) { const p = document.createElement('li'); p.className = 'empty'; p.textContent = '還沒有書籍。掃描第一本書開始記錄吧。'; list.append(p); }
-  records.forEach(book => list.append(bookRow(book, true)));
+  if (!books.length) { const p = document.createElement('li'); p.className = 'empty'; p.textContent = '還沒有書籍。掃描第一本書開始記錄吧。'; list.append(p); }
+  books.forEach(book => list.append(bookRow(book, true)));
   renderShelf();
 }
 function currencyCode(value) {
@@ -1142,8 +1223,8 @@ function breakdown(books) {
 function renderPriceTotals() {
   const totals = {'全部':0,'我':0,'孩子':0};
   const missingRates = new Set();
-  for (const book of editions(records)) totals['全部'] += priceInCents(book,missingRates);
-  for (const book of records) {
+  for (const book of editions(visibleRecords())) totals['全部'] += priceInCents(book,missingRates);
+  for (const book of visibleRecords()) {
     const cents = priceInCents(book,missingRates);
     for (const reader of ['我','孩子']) {
       if (book.readers?.includes(reader)) totals[reader] += cents;
@@ -1161,16 +1242,16 @@ function renderPriceTotals() {
 function renderCategoryStats(eligible) {
   const panel = $('categoryStats');
   panel.replaceChildren();
-  panel.hidden = !shelfFilters.readers.length;
+  panel.hidden = familyMode && !shelfFilters.readers.length;
   for (const {reader,key,rules} of classifications) {
-    if (!shelfFilters.readers.includes(reader)) continue;
+    if (familyMode ? !shelfFilters.readers.includes(reader) : reader !== '我') continue;
     const group = document.createElement('div');
     group.className = 'category-grid';
     group.setAttribute('role','group');
-    group.setAttribute('aria-label',reader + '的分類');
+    group.setAttribute('aria-label',familyMode ? reader + '的分類' : '書籍分類');
     const totals = new Map([...categoryNames(rules),''].map(name => [name,{count:0,cents:0}]));
     for (const book of eligible) {
-      if (!book.readers?.includes(reader)) continue;
+      if (familyMode ? !book.readers?.includes(reader) : !ownRecord(book)) continue;
       const total = totals.get(book[key] || '');
       if (total) { total.count++; total.cents += priceInCents(book); }
     }
@@ -1195,15 +1276,23 @@ function renderCategoryStats(eligible) {
   }
 }
 const topicOptions = new Map();
-for (const {reader,key,rules} of classifications) {
-  for (const name of [...categoryNames(rules),'']) {
-    const option = document.createElement('option');
-    option.value = key + ':' + name;
-    option.textContent = reader + ' · ' + (name || '未分類');
-    topicOptions.set(option.value,{reader,key,name});
-    $('filterTopic').append(option);
+function renderTopicOptions() {
+  topicOptions.clear();
+  const all = document.createElement('option');
+  all.value = ''; all.textContent = '全部';
+  $('filterTopic').replaceChildren(all);
+  for (const {reader,key,rules} of classifications) {
+    if (!familyMode && reader === '孩子') continue;
+    for (const name of [...categoryNames(rules),'']) {
+      const option = document.createElement('option');
+      option.value = key + ':' + name;
+      option.textContent = (familyMode ? reader + ' · ' : '') + (name || '未分類');
+      topicOptions.set(option.value,{reader,key,name});
+      $('filterTopic').append(option);
+    }
   }
 }
+renderTopicOptions();
 $('filterTopic').onchange = () => {
   shelfFilters.topic = topicOptions.get($('filterTopic').value) || null;
   if (shelfFilters.topic && shelfFilters.readers.length && !shelfFilters.readers.includes(shelfFilters.topic.reader)) {
@@ -1216,7 +1305,7 @@ for (const id of filterIds) $(id).onchange = renderShelf;
 $('readingYear').value = taiwanToday().slice(0,4);
 $('readingYear').oninput = renderAnnual;
 function matchesReader(book) {
-  return !shelfFilters.readers.length || shelfFilters.readers.some(reader => book.readers?.includes(reader));
+  return !familyMode || !shelfFilters.readers.length || shelfFilters.readers.some(reader => book.readers?.includes(reader));
 }
 function renderAnnual() {
   const year = $('readingYear').value;
@@ -1227,7 +1316,7 @@ function renderAnnual() {
     return;
   }
   const prefix = year.padStart(4,'0');
-  const books = records.filter(book => matchesReader(book) && book.reading === '已讀完' &&
+  const books = visibleRecords().filter(book => matchesReader(book) && book.reading === '已讀完' &&
     (book.finishedDate === prefix || book.finishedDate?.startsWith(prefix + '-')))
     .sort((a,b) => b.finishedDate.localeCompare(a.finishedDate));
   $('annualCount').textContent = year + ' 年讀完 ' + books.length + ' 冊 · 書單';
@@ -1251,13 +1340,13 @@ function renderShelf() {
   const topic = shelfFilters.topic;
   $('filterTopic').value = topic ? topic.key + ':' + topic.name : '';
   $('clearShelfFilters').hidden = !(topic || shelfFilters.readers.length || origin || format || platform || pen);
-  const eligible = records.filter(book =>
+  const eligible = visibleRecords().filter(book =>
     (!origin || originOf(book) === origin) && (!format || (book.format || '實體書') === format) &&
     (!platform || book.platform === platform) && (!pen || Boolean(book.pen) === (pen === 'yes')) &&
     matchesReader(book)
   );
   renderCategoryStats(eligible);
-  const selected = topic ? eligible.filter(book => book.readers?.includes(topic.reader) && (book[topic.key] || '') === topic.name) : eligible;
+  const selected = topic ? eligible.filter(book => (!familyMode || book.readers?.includes(topic.reader)) && (book[topic.key] || '') === topic.name) : eligible;
   breakdown(selected);
   $('shelfSearch').oninput = () => renderSearchResults(selected);
   renderSearchResults(selected);
@@ -1267,11 +1356,11 @@ function renderSearchResults(selected) {
   const isbn = normalize(query);
   const results = query ? selected.filter(book => book.title.toLowerCase().includes(query) ||
     (isbn && normalize(book.isbn || '').includes(isbn))) : selected;
-  $('shelfCount').textContent = `顯示 ${results.length} 本 · 全部 ${records.length} 本`;
+  $('shelfCount').textContent = `顯示 ${results.length} 本 · 全部 ${visibleRecords().length} 本`;
   const list = $('shelfList'); list.replaceChildren();
   if (!results.length) {
     const empty = document.createElement('li'); empty.className = 'empty';
-    empty.textContent = records.length ? '沒有符合條件的書籍，試試其他選項或清除篩選。' : '書冊還是空的，先新增一本書吧。';
+    empty.textContent = visibleRecords().length ? '沒有符合條件的書籍，試試其他選項或清除篩選。' : '書冊還是空的，先新增一本書吧。';
     list.append(empty);
   }
   results.forEach(book => list.append(bookRow(book)));
@@ -1310,7 +1399,7 @@ $('clearShelfFilters').onclick = () => {
   shelfFilters.readers = [];
   for (const id of filterIds) $(id).value = '';
   renderShelf();
-  $('filterMe').focus();
+  $(familyMode ? 'filterMe' : 'shelfSearch').focus();
 };
 function priceLabel(book) {
   if (book.price === '' || book.price == null) return '價格未填';
@@ -1329,8 +1418,8 @@ function thumbnail(book) {
   return holder;
 }
 function openBook(id,position = null) {
-  const book = records.find(item => item.id === id);
-  if (!book || !databaseConnected || saving) return;
+  const book = visibleRecords().find(item => item.id === id);
+  if (!book || !databaseConnected || saving || (beta && $('refreshRecords').disabled)) return;
   if (!$('entryPanel').hidden && !$('editor').hidden && !confirm('正在新增的書尚未儲存。要放棄新增並開啟這筆書籍資料嗎？')) return;
   stopCamera();
   editPosition = position;
@@ -1345,7 +1434,7 @@ function openBook(id,position = null) {
     const message = beta?.demo ? '確定移除這筆示範紀錄？' : beta
       ? '確定從書單移除這本書？舊紀錄和筆記仍會留在 Google 試算表；有檢視權的人仍可看到。已上傳的封面也會保留在 Google Drive。'
       : '確定刪除這筆閱讀紀錄？';
-    if (!confirm(message)) return;
+    if (!confirm(!familyMode && book.readers?.includes('孩子') ? '這本書也有孩子的閱讀紀錄，移除後兩種模式都不再顯示此筆紀錄。\n\n'+message : message)) return;
     const version = sessionVersion;
     saving = true;
     updateSaveButtons();

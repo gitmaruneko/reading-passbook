@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf8f4"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20261224-3"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#faf8f4"><title>閱讀存摺</title><link rel="stylesheet" href="/style.css?v=20270101-1"></head>
 <body class="passbook">
 <header>
 <nav aria-label="主要導覽">
@@ -10,6 +10,7 @@
 <details id="tools">
 <summary>資料管理</summary>
 <div class="tool-menu">
+<button id="readingSettings" type="button" hidden>設定閱讀模式</button>
 <button id="refreshRecords" type="button">重新載入</button>
 <button id="backup" type="button">下載資料備份</button>
 <button id="importBackup" type="button">匯入資料備份</button>
@@ -41,8 +42,8 @@
 <dl aria-live="polite">
 <div><dt>已讀書目</dt><dd><strong id="count"></strong> 本</dd></div>
 <div><dt>總資產</dt><dd id="priceTotal"></dd></div>
-<div><dt>我的資產</dt><dd id="myPriceTotal"></dd></div>
-<div><dt>孩子的資產</dt><dd id="childPriceTotal"></dd></div>
+<div id="myLedger"><dt>我的資產</dt><dd id="myPriceTotal"></dd></div>
+<div id="childLedger"><dt>孩子的資產</dt><dd id="childPriceTotal"></dd></div>
 </dl>
 <button id="addBook" type="button" aria-expanded="false" aria-controls="entryPanel">新增書籍</button>
 </section>
@@ -112,10 +113,10 @@
 <label class="checkbox-field" id="penField"><input id="pen" type="checkbox">點讀筆</label>
 </div>
 <label id="platformField" hidden>電子書平台<select id="platform"><option value="">未指定</option><option>Kobo</option><option>博客來</option><option>Google Play 圖書</option></select></label>
-<fieldset class="reader-options"><legend>閱讀者（可複選）</legend><label class="checkbox-field"><input id="readerMe" type="checkbox">我</label><select id="adultCategorySelect" aria-label="我的分類"><option value="">未分類</option></select><label class="checkbox-field"><input id="readerChild" type="checkbox">孩子</label><select id="childCategorySelect" aria-label="孩子的分類"><option value="">未分類</option></select></fieldset>
-<p class="muted">勾選閱讀者後，每人可選一項分類。再點一次可取消。</p>
+<fieldset class="reader-options"><legend id="readerLegend">閱讀者（可複選）</legend><label id="readerMeLabel" class="checkbox-field"><input id="readerMe" type="checkbox">我</label><select id="adultCategorySelect" aria-label="我的分類"><option value="">未分類</option></select><label id="readerChildLabel" class="checkbox-field"><input id="readerChild" type="checkbox">孩子</label><select id="childCategorySelect" aria-label="孩子的分類"><option value="">未分類</option></select></fieldset>
+<p class="muted" id="readerHint">勾選閱讀者後，每人可選一項分類。再點一次可取消。</p>
 <fieldset class="category-field" id="adultCategoryField" hidden>
-<legend>成人分類 <span id="adultCategoryHint">請選擇分類</span></legend>
+<legend><span id="adultCategoryLabel">成人分類</span> <span id="adultCategoryHint">請選擇分類</span></legend>
 <div class="category-options" id="adultCategory"></div>
 </fieldset>
 <fieldset class="category-field" id="childCategoryField" hidden>
@@ -141,7 +142,7 @@
 </div>
 <div class="collection">
 <p id="shelfStatus" class="muted" role="status" aria-live="polite"></p>
-<div class="price-totals" role="group" aria-label="依閱讀者篩選書籍">
+<div id="readerTotals" class="price-totals" role="group" aria-label="依閱讀者篩選書籍">
 <button type="button" id="filterMe" class="price-total" aria-pressed="false" aria-controls="categoryStats shelfList">
 <span>我的資產</span><strong id="shelfMyPriceTotal">NT$ 0</strong>
 </button>
@@ -174,6 +175,14 @@
 <p id="shelfCount" class="muted" role="status" aria-live="polite"></p><ul id="shelfList" class="book-list"></ul></div>
 </section>
 </main>
+<dialog id="readingSettingsDialog" aria-labelledby="readingSettingsHeading">
+<h2 id="readingSettingsHeading">閱讀模式</h2>
+<label class="checkbox-field"><input id="familyMode" type="checkbox">啟用孩子的閱讀紀錄</label>
+<p class="muted">開啟後可分別記錄自己與孩子。關閉時只顯示個人書單及統計，親子共讀仍列入個人書單，孩子的閱讀紀錄不會刪除。</p>
+<p class="muted">設定會儲存在你的閱讀存摺，重新連接同一份書冊時會保留。匯出 CSV 及原始試算表仍包含全部紀錄。</p>
+<p id="readingSettingsError" role="alert"></p>
+<div class="actions"><button id="cancelReadingSettings" type="button" class="secondary">取消</button><button id="saveReadingSettings" type="button">儲存設定</button></div>
+</dialog>
 <dialog id="photoDialog" aria-labelledby="photoHeading">
 <h3 id="photoHeading">拍攝封面</h3>
 <video id="photoVideo" autoplay muted playsinline></video>
@@ -203,5 +212,5 @@
 <dialog id="bookDialog" aria-labelledby="bookHeading">
 <div class="dialog-heading"><h2 id="bookHeading">書籍資料</h2><button id="closeBook" type="button" aria-label="關閉書籍資料" autofocus>×</button></div>
 </dialog>
-<script src="/app.js?v=20261229-1"></script>
+<script src="/app.js?v=20270101-1"></script>
 </body></html>
