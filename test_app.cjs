@@ -360,7 +360,13 @@ test('public demo scans, saves and exports sample data without accessing Google,
   assert.equal(get('childLedger').hidden,true);
   assert.doesNotMatch(contentText(get('list')),/小王子/);
   get('readingSettings').onclick();
-  get('familyMode').checked = true;
+  assert.equal(get('readingSettingsHeading').textContent,'開啟親子模式？');
+  assert.equal(get('saveReadingSettings').textContent,'開啟親子模式');
+  get('cancelReadingSettings').onclick();
+  assert.equal(get('readingSettingsDialog').open,false);
+  assert.equal(get('readingSettings').attributes['aria-checked'],'false');
+  assert.equal(get('count').textContent,2);
+  get('readingSettings').onclick();
   await get('saveReadingSettings').onclick();
   assert.equal(get('count').textContent,3);
   assert.equal(get('annualCount').textContent,'2026 年讀完 2 冊 · 書單');
@@ -370,7 +376,8 @@ test('public demo scans, saves and exports sample data without accessing Google,
   assert.equal(get('myPriceTotal').textContent,'NT$ 590');
   assert.equal(get('childPriceTotal').textContent,'NT$ 520');
   get('readingSettings').onclick();
-  get('familyMode').checked = false;
+  assert.equal(get('readingSettingsHeading').textContent,'關閉親子模式？');
+  assert.match(get('readingSettingsDescription').textContent,/孩子的紀錄會保留/);
   await get('saveReadingSettings').onclick();
   assert.equal(get('count').textContent,2);
   await get('addBook').onclick();
@@ -1506,9 +1513,10 @@ test('public personal mode hides child-only books, retains shared records, and t
   get('filterChild').onclick();
   get('readingSettings').onclick();
   assert.equal(get('readingSettingsDialog').open,true);
-  get('familyMode').checked = false;
+  assert.equal(get('readingSettings').attributes['aria-checked'],'true');
   await get('saveReadingSettings').onclick();
   assert.equal(get('readingSettingsDialog').open,false);
+  assert.equal(get('readingSettings').attributes['aria-checked'],'false');
   assert.equal(get('childLedger').hidden,true);
   assert.equal(get('readerTotals').hidden,true);
   assert.equal(get('count').textContent,3);
@@ -1528,16 +1536,17 @@ test('public personal mode hides child-only books, retains shared records, and t
   assert.equal(writes[0].childCategory,'故事');
   assert.equal(writes[0].childCategoryAt,'123');
   get('readingSettings').onclick();
-  get('familyMode').checked = true;
   fail = true;
   await get('saveReadingSettings').onclick();
   assert.match(get('readingSettingsError').textContent,/暫時無法儲存/);
+  assert.equal(get('readingSettings').attributes['aria-checked'],'false');
   assert.equal(get('childLedger').hidden,true);
   fail = false;
   await get('saveReadingSettings').onclick();
   assert.equal(get('childLedger').hidden,false);
   assert.equal(get('count').textContent,4);
   assert.match(contentText(get('shelfList')),/孩子自己的書/);
+  assert.equal(get('readingSettings').attributes['aria-checked'],'true');
 });
 
 test('new personal-mode book defaults to self without requiring reader selection',async () => {

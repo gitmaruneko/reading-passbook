@@ -109,6 +109,7 @@ function applyReadingMode(enabled) {
   $('adultCategoryLabel').textContent = familyMode ? '成人分類' : '書籍分類';
   $('adultCategorySelect').setAttribute('aria-label',familyMode ? '我的分類' : '書籍分類');
   $('notes').placeholder = familyMode ? '寫下心得或孩子的反應' : '寫下閱讀心得';
+  $('readingSettings').setAttribute('aria-checked',String(familyMode));
   $('readingSettings').hidden = !beta?.setFamilyMode || !databaseConnected;
   if (previous !== familyMode) {
     shelfFilters.readers = [];
@@ -125,7 +126,12 @@ $('readingSettings').onclick = () => {
     collectionStatus('請先完成或關閉書籍編輯，再調整閱讀模式。');
     return;
   }
-  $('familyMode').checked = familyMode;
+  const action = familyMode ? '關閉親子模式' : '開啟親子模式';
+  $('readingSettingsHeading').textContent = action + '？';
+  $('saveReadingSettings').textContent = action;
+  $('readingSettingsDescription').textContent = familyMode
+    ? '關閉後只顯示你的書單與統計，共讀的書仍會列入。孩子的紀錄會保留，重新開啟就能看到。'
+    : '除了自己的閱讀紀錄，也能記錄孩子讀過的書，分別查看閱讀統計。';
   $('readingSettingsError').textContent = '';
   $('readingSettingsDialog').showModal();
 };
@@ -133,11 +139,10 @@ $('cancelReadingSettings').onclick = () => { if (!settingMode) $('readingSetting
 $('readingSettingsDialog').addEventListener('cancel',event => { if (settingMode) event.preventDefault(); });
 $('saveReadingSettings').onclick = async () => {
   if (!databaseConnected || settingMode || !beta?.setFamilyMode) return;
-  const enabled = $('familyMode').checked;
-  if (enabled === familyMode) { $('readingSettingsDialog').close(); return; }
+  const enabled = !familyMode;
   const version = sessionVersion;
   settingMode = true;
-  for (const id of ['saveReadingSettings','cancelReadingSettings','familyMode']) $(id).disabled = true;
+  for (const id of ['saveReadingSettings','cancelReadingSettings']) $(id).disabled = true;
   $('readingSettingsError').textContent = '';
   try {
     const confirmed = await beta.setFamilyMode(enabled);
@@ -150,7 +155,7 @@ $('saveReadingSettings').onclick = async () => {
   } catch (error) { if (version === sessionVersion) $('readingSettingsError').textContent = error.message; }
   finally {
     settingMode = false;
-    for (const id of ['saveReadingSettings','cancelReadingSettings','familyMode']) $(id).disabled = false;
+    for (const id of ['saveReadingSettings','cancelReadingSettings']) $(id).disabled = false;
   }
 };
 function selectMode(next) {

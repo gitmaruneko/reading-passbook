@@ -7,10 +7,10 @@
 <h1><button id="home" type="button"><span class="mark"><img src="/assets/reading-passbook-logo.webp" alt=""></span>閱讀存摺</button></h1>
 <button id="openBookshelf" type="button" aria-controls="bookshelfView" aria-expanded="false">我的書冊</button>
 </nav>
+<button id="readingSettings" type="button" role="switch" aria-checked="false" aria-haspopup="dialog" aria-controls="readingSettingsDialog" hidden>親子模式<span aria-hidden="true"></span></button>
 <details id="tools">
 <summary>資料管理</summary>
 <div class="tool-menu">
-<button id="readingSettings" type="button" hidden>設定閱讀模式</button>
 <button id="refreshRecords" type="button">重新載入</button>
 <button id="backup" type="button">下載資料備份</button>
 <button id="importBackup" type="button">匯入資料備份</button>
@@ -175,13 +175,12 @@
 <p id="shelfCount" class="muted" role="status" aria-live="polite"></p><ul id="shelfList" class="book-list"></ul></div>
 </section>
 </main>
-<dialog id="readingSettingsDialog" aria-labelledby="readingSettingsHeading">
-<h2 id="readingSettingsHeading">閱讀模式</h2>
-<label class="checkbox-field"><input id="familyMode" type="checkbox">啟用孩子的閱讀紀錄</label>
-<p class="muted">開啟後可分別記錄自己與孩子。關閉時只顯示個人書單及統計，親子共讀仍列入個人書單，孩子的閱讀紀錄不會刪除。</p>
+<dialog id="readingSettingsDialog" aria-labelledby="readingSettingsHeading" aria-describedby="readingSettingsDescription">
+<h2 id="readingSettingsHeading"></h2>
+<p id="readingSettingsDescription"></p>
 <p class="muted">設定會儲存在你的閱讀存摺，重新連接同一份書冊時會保留。匯出 CSV 及原始試算表仍包含全部紀錄。</p>
 <p id="readingSettingsError" role="alert"></p>
-<div class="actions"><button id="cancelReadingSettings" type="button" class="secondary">取消</button><button id="saveReadingSettings" type="button">儲存設定</button></div>
+<div class="actions"><button id="cancelReadingSettings" type="button" class="secondary">取消</button><button id="saveReadingSettings" type="button">確認</button></div>
 </dialog>
 <dialog id="photoDialog" aria-labelledby="photoHeading">
 <h3 id="photoHeading">拍攝封面</h3>

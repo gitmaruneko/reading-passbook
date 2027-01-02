@@ -13,6 +13,24 @@
 .public-page a,.public-links a,.public-notice a {color:var(--brick);text-underline-offset:.25em}
 .public-page a:hover,.public-links a:hover,.public-notice a:hover {text-decoration-thickness:2px}
 .public-page :focus-visible {outline:3px solid var(--brick);outline-offset:5px}
+.passbook header:has(#readingSettings:not([hidden])) {flex-wrap:wrap;column-gap:20px}
+#readingSettings {display:flex;align-items:center;gap:8px;margin-left:auto;min-height:44px;padding:0;background:none;color:var(--ink);font-size:15px;font-weight:500}
+#readingSettings:hover {color:var(--brick);text-decoration:underline}
+#readingSettings span {width:36px;height:22px;padding:3px;border-radius:12px;background:#717571}
+#readingSettings span::before {content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#readingSettings[aria-checked="true"] span {background:var(--brick)}
+#readingSettings[aria-checked="true"] span::before {transform:translateX(14px)}
+#readingSettingsDialog::backdrop {background:#282b2766}
+#readingSettingsHeading {font-size:22px}
+#readingSettingsDialog p:not(:empty) {margin-top:12px}
+#readingSettingsError {color:var(--brick)}
+#readingSettingsDialog .actions {margin-top:20px}
+#readingSettingsDialog button {font-size:15px;min-height:44px}
+@media (max-width:560px) {
+  .passbook header:has(#readingSettings:not([hidden])) nav {width:100%;justify-content:space-between}
+  #readingSettings {margin:0 auto 0 0;font-size:14px}
+}
+
 .public-page header,.public-links {display:flex;align-items:center;flex-wrap:wrap;gap:6px 24px}
 .public-page header {padding:18px 0;border-bottom:1px solid var(--rule);justify-content:space-between}
 .public-page .brand {font:bold 26px var(--serif);letter-spacing:.08em;text-decoration:none;color:var(--ink)}

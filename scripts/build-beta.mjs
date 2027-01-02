@@ -84,4 +84,4 @@ await writeFile(new URL('demo/index.html',out),app
   .replace('</head>',`<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; img-src 'self' data:"></head>`)
   .replace('<body class="passbook">','<body class="passbook" data-demo>')
   .replace('設定會儲存在你的閱讀存摺，重新連接同一份書冊時會保留。匯出 CSV 及原始試算表仍包含全部紀錄。','示範資料與模式只保留在這個頁面，重新整理後會重設。匯出 CSV 仍包含全部示範紀錄。')
-  .replace('<main>',`<main><p class="demo-notice">試用個人模式，可模擬 ISBN 掃描、試編書目和查看統計。想試用親子模式，請從「資料管理 → 設定閱讀模式」開啟孩子的閱讀紀錄。重新整理會重設示範資料。<a href="/app/">連接 Google Drive 免費使用</a></p>`));
+  .replace('<main>',`<main><p class="demo-notice">試用個人模式，可模擬 ISBN 掃描、試編書目和查看統計。想記錄孩子讀過的書，請點選頁首的「親子模式」開關。重新整理會重設示範資料。<a href="/app/">連接 Google Drive 免費使用</a></p>`));

@@ -27,6 +27,9 @@ test('public pages work without OAuth and link to the isolated app',async t => {
     for (const [,asset] of html.matchAll(/(?:href|src)="(\/[^"?#]*)/g)) {
       await access(join(out,asset,asset.endsWith('/') ? 'index.html' : ''));
     }
+    if (path === '/app/' || path === '/demo/') {
+      assert.match(html,/<button id="readingSettings"[^>]*role="switch" aria-checked="false"[^>]* hidden>親子模式.*?<\/button>\s*<details id="tools"/);
+    }
     if (path === '/app/') {
       assert.ok(html.includes(client));
       assert.match(html,/src="\/start.mjs"/);
@@ -47,7 +50,7 @@ test('public pages work without OAuth and link to the isolated app',async t => {
       assert.match(html,/connect-src 'none'/);
       assert.match(html,/共同閱讀會同時計入/);
       assert.match(html,/試用個人模式/);
-      assert.match(html,/資料管理 → 設定閱讀模式/);
+      assert.match(html,/頁首的「親子模式」開關/);
       assert.match(html,/示範資料與模式只保留在這個頁面/);
       assert.doesNotMatch(html,/beta-client|accounts\.google\.com/);
     } else {
