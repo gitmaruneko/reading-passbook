@@ -25,10 +25,10 @@ const footer = `<footer class="public-links">
 </footer>`;
 const dataNotice = '從書單移除書籍後，舊紀錄與筆記仍留在 Google 試算表，能檢視原始試算表的人也看得到。移除已上傳的封面後，圖片檔仍留在 Google Drive。';
 const readerNote = '書籍定價總額按書籍版本計算。共同閱讀會同時計入「我」和「孩子」的冊數、定價與分類。';
-const sampleRows = demoBooks().map(({title,readers,finishedDate}) => {
+const sampleRows = demoBooks().filter(book => book.readers.includes('我')).map(({title,finishedDate}) => {
   const [,month,day] = finishedDate?.split('-') || [];
   const status = finishedDate ? `${Number(month)} 月 ${Number(day)} 日讀完` : '尚未讀完';
-  return `<div><dt>${title}</dt><dd>${readers.join('、')}　${status}</dd></div>`;
+  return `<div><dt>${title}</dt><dd>${status}</dd></div>`;
 }).join('\n');
 for (const [path,name,title] of [
   ['','home','閱讀存摺｜個人與家庭閱讀紀錄'],
@@ -76,11 +76,12 @@ await writeFile(new URL('app/index.html',out),app
 <p id="oauthDomainNotice" class="public-notice" hidden>Google 帳戶選擇畫面可能顯示 <strong id="oauthDomain"></strong>，這是閱讀存摺目前使用的 Cloudflare 網域。</p>
 <p id="browserNotice" class="public-notice callout" hidden>你正在使用社群 App 的內建瀏覽器，Google 授權或相機掃描可能無法使用。請從選單選擇「在瀏覽器開啟」，或複製網頁網址到 Safari 或 Chrome。</p>
 <p id="browserHelp" class="public-notice">從 Facebook、Instagram 或 Threads 進來且無法登入？請從社群 App 的選單選擇「在瀏覽器開啟」。</p><div id="googleLogin"`)
-  .replace('<button id="backup"', '<p class="sheet-notice">原始試算表包含歷史紀錄和已移除書籍的筆記，有檢視權的人也能看到。只想分享書目時，可匯出 CSV，並先移除其中的私人筆記。</p><button id="backup"')
-  .replace('<button id="export"', '<p class="sheet-notice">修改試算表或分享前，可先匯出目前的書單。<a href="/about/#backup">備份方式</a></p><button id="export"'));
+  .replace('<button id="backup"', '<p class="sheet-notice">原始試算表包含歷史紀錄和已移除書籍的筆記，有檢視權的人也能看到。</p><button id="backup"')
+  .replace('<button id="export"', '<p class="sheet-notice">CSV 包含全部書目、筆記，以及個人模式隱藏的孩子紀錄。分享前請先檢查並移除不想公開的內容。<a href="/about/#backup">備份方式</a></p><button id="export"'));
 
 await writeFile(new URL('demo/index.html',out),app
   .replace('<title>閱讀存摺</title>','<title>示範書冊｜閱讀存摺</title>')
   .replace('</head>',`<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; img-src 'self' data:"></head>`)
   .replace('<body class="passbook">','<body class="passbook" data-demo>')
-  .replace('<main>',`<main><p class="demo-notice">可以模擬 ISBN 掃描、試編書目、查看統計和匯出 CSV。重新整理會重設示範資料。<a href="/app/">連接 Google Drive 免費使用</a></p>`));
+  .replace('設定會儲存在你的閱讀存摺，重新連接同一份書冊時會保留。匯出 CSV 及原始試算表仍包含全部紀錄。','示範資料與模式只保留在這個頁面，重新整理後會重設。匯出 CSV 仍包含全部示範紀錄。')
+  .replace('<main>',`<main><p class="demo-notice">試用個人模式，可模擬 ISBN 掃描、試編書目和查看統計。想試用親子模式，請從「資料管理 → 設定閱讀模式」開啟孩子的閱讀紀錄。重新整理會重設示範資料。<a href="/app/">連接 Google Drive 免費使用</a></p>`));

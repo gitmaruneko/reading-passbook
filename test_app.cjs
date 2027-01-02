@@ -355,6 +355,13 @@ test('public demo scans, saves and exports sample data without accessing Google,
   ui.context.URL = {createObjectURL(blob) { csv = blob; return 'blob:demo'; }};
   await ui.ready;
   const get = ui.get;
+  assert.equal(get('count').textContent,2);
+  assert.equal(get('priceTotal').textContent,'NT$ 590');
+  assert.equal(get('childLedger').hidden,true);
+  assert.doesNotMatch(contentText(get('list')),/小王子/);
+  get('readingSettings').onclick();
+  get('familyMode').checked = true;
+  await get('saveReadingSettings').onclick();
   assert.equal(get('count').textContent,3);
   assert.equal(get('annualCount').textContent,'2026 年讀完 2 冊 · 書單');
   assert.match(contentText(get('annualList')),/湖濱散記.*小王子/);
@@ -362,6 +369,10 @@ test('public demo scans, saves and exports sample data without accessing Google,
   assert.equal(get('priceTotal').textContent,'NT$ 870');
   assert.equal(get('myPriceTotal').textContent,'NT$ 590');
   assert.equal(get('childPriceTotal').textContent,'NT$ 520');
+  get('readingSettings').onclick();
+  get('familyMode').checked = false;
+  await get('saveReadingSettings').onclick();
+  assert.equal(get('count').textContent,2);
   await get('addBook').onclick();
   await get('camera').onclick();
   assert.equal(get('title').value,'窗邊的自然課');
@@ -372,11 +383,13 @@ test('public demo scans, saves and exports sample data without accessing Google,
   get('export').onclick();
   assert.equal(download,'reading-passbook-demo.csv');
   assert.match(await csv.text(),/窗邊的自然課/);
+  assert.match(await csv.text(),/小王子/);
   assert.equal(ui.counts.fetchCalls,0);
   assert.equal(ui.counts.mediaCalls,0);
   const fresh = setup({betaSetup:createDemo});
   await fresh.ready;
-  assert.equal(fresh.get('count').textContent,3);
+  assert.equal(fresh.get('count').textContent,2);
+  assert.equal(fresh.get('childLedger').hidden,true);
 });
 
 test('public app shows the browser message for social user agents and warns before deleting',async () => {

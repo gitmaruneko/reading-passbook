@@ -12,7 +12,7 @@ export function demoBooks() {
 
 export function createDemo(window,document) {
   const $ = id => document.getElementById(id);
-  let books = demoBooks(), familyMode = true;
+  let books = demoBooks(), familyMode = false;
 
   return {
     demo:sample,driveCoverId,onlineCover,
