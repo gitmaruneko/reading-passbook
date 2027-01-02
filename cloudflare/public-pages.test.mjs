@@ -36,6 +36,7 @@ test('public pages work without OAuth and link to the isolated app',async t => {
       assert.match(html,/免費使用/);
       assert.match(html,/舊紀錄與筆記仍留在 Google 試算表/);
       assert.match(html,/已移除書籍的筆記/);
+      assert.match(html,/CSV 包含全部書目、筆記，以及個人模式隱藏的孩子紀錄/);
       assert.match(html,/href="\/demo\/"/);
       for (const label of ['書目總數','書籍定價總額','我的書籍定價','孩子的書籍定價','實體書','電子書','圖書館']) {
         assert.ok(html.includes('<dt>'+label+'</dt>'),label);
@@ -45,6 +46,9 @@ test('public pages work without OAuth and link to the isolated app',async t => {
       assert.match(html,/<body[^>]* data-demo>/);
       assert.match(html,/connect-src 'none'/);
       assert.match(html,/共同閱讀會同時計入/);
+      assert.match(html,/試用個人模式/);
+      assert.match(html,/資料管理 → 設定閱讀模式/);
+      assert.match(html,/示範資料與模式只保留在這個頁面/);
       assert.doesNotMatch(html,/beta-client|accounts\.google\.com/);
     } else {
       assert.match(html,/href="\/app\/"/);
@@ -53,8 +57,10 @@ test('public pages work without OAuth and link to the isolated app',async t => {
         assert.match(html,/href="\/demo\/"/);
         assert.match(html,/免費使用/);
         assert.match(html,/舊紀錄與筆記仍留在 Google 試算表/);
-        assert.match(html,/<dt>小王子<\/dt><dd>孩子　12 月 6 日讀完/);
-        assert.match(html,/<dt>祕密花園<\/dt><dd>我、孩子　尚未讀完/);
+        assert.doesNotMatch(html,/<dt>小王子<\/dt>/);
+        assert.match(html,/<dt>湖濱散記<\/dt><dd>12 月 18 日讀完/);
+        assert.match(html,/開啟親子模式/);
+        assert.match(html,/<dt>祕密花園<\/dt><dd>尚未讀完/);
       }
     }
   }

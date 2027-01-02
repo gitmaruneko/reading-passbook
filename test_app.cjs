@@ -48,7 +48,7 @@ function setup({betaSetup, error, scannerMissing = false, getUserMedia, savedRec
     getElementById(id) {
       if (!elements.has(id)) {
         const item = element();
-        item.hidden = ['scanConfirm', 'cameraArea', 'editor', 'cover'].includes(id);
+        item.hidden = ['scanConfirm', 'cameraArea', 'editor', 'cover', 'entryPanel'].includes(id);
         elements.set(id, item);
       }
       return elements.get(id);
@@ -355,6 +355,13 @@ test('public demo scans, saves and exports sample data without accessing Google,
   ui.context.URL = {createObjectURL(blob) { csv = blob; return 'blob:demo'; }};
   await ui.ready;
   const get = ui.get;
+  assert.equal(get('count').textContent,2);
+  assert.equal(get('priceTotal').textContent,'NT$ 590');
+  assert.equal(get('childLedger').hidden,true);
+  assert.doesNotMatch(contentText(get('list')),/小王子/);
+  get('readingSettings').onclick();
+  get('familyMode').checked = true;
+  await get('saveReadingSettings').onclick();
   assert.equal(get('count').textContent,3);
   assert.equal(get('annualCount').textContent,'2026 年讀完 2 冊 · 書單');
   assert.match(contentText(get('annualList')),/湖濱散記.*小王子/);
@@ -362,6 +369,10 @@ test('public demo scans, saves and exports sample data without accessing Google,
   assert.equal(get('priceTotal').textContent,'NT$ 870');
   assert.equal(get('myPriceTotal').textContent,'NT$ 590');
   assert.equal(get('childPriceTotal').textContent,'NT$ 520');
+  get('readingSettings').onclick();
+  get('familyMode').checked = false;
+  await get('saveReadingSettings').onclick();
+  assert.equal(get('count').textContent,2);
   await get('addBook').onclick();
   await get('camera').onclick();
   assert.equal(get('title').value,'窗邊的自然課');
@@ -372,11 +383,13 @@ test('public demo scans, saves and exports sample data without accessing Google,
   get('export').onclick();
   assert.equal(download,'reading-passbook-demo.csv');
   assert.match(await csv.text(),/窗邊的自然課/);
+  assert.match(await csv.text(),/小王子/);
   assert.equal(ui.counts.fetchCalls,0);
   assert.equal(ui.counts.mediaCalls,0);
   const fresh = setup({betaSetup:createDemo});
   await fresh.ready;
-  assert.equal(fresh.get('count').textContent,3);
+  assert.equal(fresh.get('count').textContent,2);
+  assert.equal(fresh.get('childLedger').hidden,true);
 });
 
 test('public app shows the browser message for social user agents and warns before deleting',async () => {
@@ -459,6 +472,7 @@ test('beta consent, scan/save retry, logout, late refresh and switch account',as
   assert.match(contentText(get('list')),/爸爸/);
   vm.runInContext("openBook('book-1')",ui.context);
   assert.equal(get('cover').src,exampleBook.cover);
+  get('closeBook').onclick();
   const pending = get('refreshRecords').onclick();
   get('logout').onclick();
   assert.equal(closed,true);
@@ -1465,4 +1479,86 @@ test('family totals use edition identity, combined filters retain matching histo
   assert.equal(ui.get('loanTotal').textContent,'1 本 · NT$ 180');
   ui.get('clearShelfFilters').onclick();
   assert.equal(ui.get('shelfList').children.length,4);
+});
+
+test('public personal mode hides child-only books, retains shared records, and toggles back without deleting',async () => {
+  const {onlineCover,driveCoverId} = await import('./beta/sheets.mjs');
+  const original = [
+    {id:'shared',title:'共讀故事',readers:['我','孩子'],adultCategory:'人文',childCategory:'故事',childCategoryAt:'123',price:'200',reading:'已讀完',finishedDate:'2026'},
+    {id:'child',title:'孩子自己的書',readers:['孩子'],childCategory:'知識',price:'300',reading:'已讀完',finishedDate:'2026'},
+    {id:'adult',title:'自己閱讀',readers:['我'],adultCategory:'生活',price:'100',reading:'已讀完',finishedDate:'2026'},
+    {id:'legacy',title:'未指定閱讀者',readers:[],price:'50',reading:'已讀完',finishedDate:'2026'},
+  ];
+  const writes = [];
+  let enabled = true, fail = false;
+  const ui = setup({betaSetup:() => ({
+    start: view => view.show(original,enabled), onlineCover, driveCoverId,
+    async setFamilyMode(value) { if (fail) throw Error('暫時無法儲存'); enabled = value; return value; },
+    async save(book) { writes.push(book); return book; },
+    get familyMode() { return enabled; },
+    async load() { return original; },
+  })});
+  await ui.ready;
+  const get = ui.get;
+  get('readingYear').value = '2026';
+  get('readingYear').oninput();
+  assert.equal(get('count').textContent,4);
+  get('filterChild').onclick();
+  get('readingSettings').onclick();
+  assert.equal(get('readingSettingsDialog').open,true);
+  get('familyMode').checked = false;
+  await get('saveReadingSettings').onclick();
+  assert.equal(get('readingSettingsDialog').open,false);
+  assert.equal(get('childLedger').hidden,true);
+  assert.equal(get('readerTotals').hidden,true);
+  assert.equal(get('count').textContent,3);
+  assert.equal(get('priceTotal').textContent,'NT$ 350');
+  assert.equal(get('annualCount').textContent,'2026 年讀完 3 冊 · 書單');
+  assert.doesNotMatch(contentText(get('shelfList')),/孩子自己的書/);
+  assert.match(contentText(get('shelfList')),/共讀故事/);
+  assert.equal(get('filterChild').attributes['aria-pressed'],'false');
+  assert.ok(get('filterTopic').children.every(x => !x.value.startsWith('childCategory:')));
+  assert.equal(writes.length,0);
+  vm.runInContext("openBook('shared')",ui.context);
+  assert.equal(get('readerMe').checked,true);
+  assert.equal(get('readerChildLabel').hidden,true);
+  get('notes').value = '編輯共讀書籍';
+  await get('editor').listeners.submit({preventDefault(){},submitter:get('saveBook')});
+  assert.deepEqual(Array.from(writes[0].readers),['我','孩子']);
+  assert.equal(writes[0].childCategory,'故事');
+  assert.equal(writes[0].childCategoryAt,'123');
+  get('readingSettings').onclick();
+  get('familyMode').checked = true;
+  fail = true;
+  await get('saveReadingSettings').onclick();
+  assert.match(get('readingSettingsError').textContent,/暫時無法儲存/);
+  assert.equal(get('childLedger').hidden,true);
+  fail = false;
+  await get('saveReadingSettings').onclick();
+  assert.equal(get('childLedger').hidden,false);
+  assert.equal(get('count').textContent,4);
+  assert.match(contentText(get('shelfList')),/孩子自己的書/);
+});
+
+test('new personal-mode book defaults to self without requiring reader selection',async () => {
+  const {onlineCover,driveCoverId} = await import('./beta/sheets.mjs');
+  let saved;
+  const ui = setup({betaSetup:() => ({
+    start: view => view.show([],false), onlineCover, driveCoverId,
+    async save(book) { saved = book; return book; },
+    async setFamilyMode(value) { return value; }
+  })});
+  await ui.ready;
+  const get = ui.get;
+  get('manualMode').onclick();
+  get('title').value = '人工智慧';
+  get('title').oninput();
+  assert.equal(get('readerMeLabel').hidden,true);
+  assert.equal(get('readerMe').checked,true);
+  assert.equal(checkedCategory(ui,'adultCategory'),'科技');
+  assert.equal(get('adultCategoryField').hidden,false);
+  await get('editor').listeners.submit({preventDefault(){},submitter:get('saveBook')});
+  assert.deepEqual(Array.from(saved.readers),['我']);
+  assert.equal(saved.adultCategory,'科技');
+  assert.equal(saved.childCategory,'');
 });

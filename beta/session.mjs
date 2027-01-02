@@ -74,8 +74,9 @@ export function createBeta(window,document,connect = createStore) {
           try {
             const books = await store.open(message => window.confirm(message));
             if (attempt !== generation) return;
-            hooks.show(books);
-            $('tools').hidden = $('recentBooks').hidden = $('journalLedger').hidden = $('readerTotalsNote').hidden = false;
+            hooks.show(books,store.familyMode);
+            $('tools').hidden = $('recentBooks').hidden = $('journalLedger').hidden = false;
+            $('readerTotalsNote').hidden = store.familyMode === false;
           } catch (error) { cancel(error.message); }
         }
       });
@@ -124,6 +125,8 @@ export function createBeta(window,document,connect = createStore) {
   return {
     start,onlineCover,driveCoverId,coverImage,
     load:() => run(current => current.load()),
+    get familyMode() { return store?.familyMode; },
+    setFamilyMode:enabled => run(current => current.setFamilyMode(enabled)),
     save:(book,original,photo) => run(current => current.save(book,original,photo)),
     remove:book => run(current => current.remove(book))
   };

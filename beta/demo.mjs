@@ -12,7 +12,7 @@ export function demoBooks() {
 
 export function createDemo(window,document) {
   const $ = id => document.getElementById(id);
-  let books = demoBooks();
+  let books = demoBooks(), familyMode = false;
 
   return {
     demo:sample,driveCoverId,onlineCover,
@@ -23,9 +23,11 @@ export function createDemo(window,document) {
       $('logout').textContent = '結束示範';
       $('logout').onclick = () => window.location.assign('/');
       $('readingYear').value = books[0].finishedDate.slice(0,4);
-      show(books);
+      show(books,familyMode);
     },
     load:() => books,
+    get familyMode() { return familyMode; },
+    setFamilyMode(enabled) { familyMode = enabled; return familyMode; },
     save(book) {
       const record = {...book,cover:''};
       books = books.some(item => item.id === record.id)
