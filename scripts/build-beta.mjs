@@ -24,7 +24,7 @@ const footer = `<footer class="public-links">
   <a href="mailto:yuban.studio@gmail.com">聯絡我們</a>
 </footer>`;
 const dataNotice = '從書單移除書籍後，舊紀錄與筆記仍留在 Google 試算表，能檢視原始試算表的人也看得到。移除已上傳的封面後，圖片檔仍留在 Google Drive。';
-const readerNote = '書籍定價總額按書籍版本計算。共同閱讀會同時計入「我」和「孩子」的冊數、定價與分類。';
+const readerNote = '總資產按書籍版本計算。共讀的書會分別計入「我」和「孩子」的冊數、資產與分類。';
 const sampleRows = demoBooks().filter(book => book.readers.includes('我')).map(({title,finishedDate}) => {
   const [,month,day] = finishedDate?.split('-') || [];
   const status = finishedDate ? `${Number(month)} 月 ${Number(day)} 日讀完` : '尚未讀完';
@@ -59,9 +59,6 @@ const app = html
   .replace(/<form id="connectForm">.*?<\/form>/,'')
   .replace('正在連接資料庫…','正在載入閱讀存摺…')
   .replace('已讀書目','書目總數')
-  .replace('總資產','書籍定價總額')
-  .replaceAll('我的資產','我的書籍定價')
-  .replaceAll('孩子的資產','孩子的書籍定價')
   .replace('匯出書目 CSV','匯出全部書目 CSV')
   .replace('<p class="rate-note muted" id="rateNote"', `<p class="rate-note muted" id="readerTotalsNote" hidden>${readerNote}</p><p class="rate-note muted" id="rateNote"`)
   .replace('<p class="rate-note muted" id="shelfRateNote"', `<p class="rate-note muted" id="shelfReaderTotalsNote">${readerNote}</p><p class="rate-note muted" id="shelfRateNote"`)

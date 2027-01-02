@@ -1241,7 +1241,7 @@ function renderPriceTotals() {
   }
   for (const id of ['rateNote','shelfRateNote']) {
     $(id).hidden = !missingRates.size;
-    $(id).textContent = missingRates.size ? `${[...missingRates].join('、')} 尚未設定匯率，未計入${beta ? '定價總額' : '資產'}。` : '';
+    $(id).textContent = missingRates.size ? `${[...missingRates].join('、')} 尚未設定匯率，未計入資產。` : '';
   }
 }
 function renderCategoryStats(eligible) {

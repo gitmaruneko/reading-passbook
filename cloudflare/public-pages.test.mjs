@@ -28,6 +28,11 @@ test('public pages work without OAuth and link to the isolated app',async t => {
       await access(join(out,asset,asset.endsWith('/') ? 'index.html' : ''));
     }
     if (path === '/app/' || path === '/demo/') {
+      for (const label of ['書目總數','總資產','我的資產','孩子的資產','實體書','電子書','圖書館']) {
+        assert.ok(html.includes('<dt>'+label+'</dt>'),label);
+      }
+      assert.match(html,/<span>我的資產<\/span>/);
+      assert.match(html,/<span>孩子的資產<\/span>/);
       assert.match(html,/<button id="readingSettings"[^>]*role="switch" aria-checked="false"[^>]* hidden>親子模式.*?<\/button>\s*<details id="tools"/);
     }
     if (path === '/app/') {
@@ -41,14 +46,11 @@ test('public pages work without OAuth and link to the isolated app',async t => {
       assert.match(html,/已移除書籍的筆記/);
       assert.match(html,/CSV 包含全部書目、筆記，以及個人模式隱藏的孩子紀錄/);
       assert.match(html,/href="\/demo\/"/);
-      for (const label of ['書目總數','書籍定價總額','我的書籍定價','孩子的書籍定價','實體書','電子書','圖書館']) {
-        assert.ok(html.includes('<dt>'+label+'</dt>'),label);
-      }
     } else if (path === '/demo/') {
       assert.match(html,/src="\/start.mjs"/);
       assert.match(html,/<body[^>]* data-demo>/);
       assert.match(html,/connect-src 'none'/);
-      assert.match(html,/共同閱讀會同時計入/);
+      assert.match(html,/共讀的書會分別計入/);
       assert.match(html,/試用個人模式/);
       assert.match(html,/頁首的「親子模式」開關/);
       assert.match(html,/示範資料與模式只保留在這個頁面/);
